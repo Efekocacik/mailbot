@@ -28,11 +28,23 @@ Tarayıcıda [http://localhost:5050](http://localhost:5050) adresini açın.
 
    | Sağlayıcı | Ücret | Anahtar nereden alınır | Varsayılan model |
    |---|---|---|---|
-   | Google Gemini | Ücretsiz kota | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | `gemini-2.5-flash` |
+   | Google Gemini | Ücretsiz kota | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | `gemini-3.8-flash` |
    | Groq | Ücretsiz kota | [console.groq.com/keys](https://console.groq.com/keys) | `llama-3.3-70b-versatile` |
    | OpenRouter | `:free` modeller ücretsiz | [openrouter.ai/keys](https://openrouter.ai/keys) | `meta-llama/llama-3.3-70b-instruct:free` |
    | Ollama | Tamamen ücretsiz (bilgisayarınızda çalışır) | Anahtar gerekmez, [ollama.com](https://ollama.com/download) | `llama3.1` |
    | Claude (Anthropic) | Ücretli, en iyi kalite | [console.anthropic.com](https://console.anthropic.com/) | `claude-sonnet-5` |
+
+   **Gemini ücretsiz katmanı (Eylül 2026 itibarıyla):** Ücretsiz modeller
+   `gemini-3.8-flash` (en güçlü Flash modeli), `gemini-3.7-flash`, `gemini-3.6-flash`,
+   `gemini-3.5-flash`, `gemini-3.5-flash-lite` ve `gemini-2.5-pro`. En üst model olan
+   Gemini 3.1 Pro ücretsiz katmanda **yok**. Bir modelin ücretsiz kotası dolarsa (HTTP 429)
+   bot bu sırayla otomatik olarak bir sonraki ücretsiz modele geçer; kullanılan model
+   kayıtlarda görünür. Güncel kotalarınızı
+   [AI Studio](https://aistudio.google.com/rate-limit) üzerinden görebilirsiniz.
+
+   > **Gizlilik:** Google, ücretsiz katmanda gönderilen verileri ürünlerini geliştirmek için
+   > kullanabilir — bu da botun işlediği e-postaların içeriğini kapsar. Hassas yazışmalar
+   > için Gemini'nin ücretli katmanını, Claude'u veya bilgisayarınızda çalışan Ollama'yı tercih edin.
 
    Model alanını boş bırakırsanız varsayılan model kullanılır. Ücretsiz kotaların sınırları
    sağlayıcılar tarafından zaman zaman değiştirilir. Kaydettikten sonra **Yapay Zekayı Test Et**

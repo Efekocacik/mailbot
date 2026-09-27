@@ -184,10 +184,12 @@ class EmailBot:
             })
             return
 
+        model_used = decision.get("model", "")
+
         if not decision.get("should_reply"):
             self.storage.add_log({
                 "from": from_addr, "subject": subject, "snippet": body[:200],
-                "reply_text": "", "status": "skipped",
+                "reply_text": "", "status": "skipped", "model": model_used,
                 "reason": decision.get("reason") or "Cevap gerektirmiyor",
             })
             self.storage.add_seen_id(message_id)
@@ -198,7 +200,7 @@ class EmailBot:
         if settings.get("dry_run"):
             self.storage.add_log({
                 "from": from_addr, "subject": subject, "snippet": body[:200],
-                "reply_text": reply_text, "status": "dry_run",
+                "reply_text": reply_text, "status": "dry_run", "model": model_used,
                 "reason": "Deneme modu: e-posta gönderilmedi",
             })
             self.storage.add_seen_id(message_id)
@@ -208,7 +210,7 @@ class EmailBot:
             self._send_reply(settings, msg, from_addr, subject, reply_text)
             self.storage.add_log({
                 "from": from_addr, "subject": subject, "snippet": body[:200],
-                "reply_text": reply_text, "status": "sent", "reason": "",
+                "reply_text": reply_text, "status": "sent", "reason": "", "model": model_used,
             })
         except Exception as e:
             self.storage.add_log({

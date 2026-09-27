@@ -12,9 +12,18 @@ PROVIDERS = {
     },
     "gemini": {
         "label": "Google Gemini",
-        "default_model": "gemini-2.5-flash",
+        "default_model": "gemini-3.8-flash",
         "key_field": "gemini_api_key",
         "free": True,
+        # Free-tier text models, strongest first; used as fallbacks when a model's quota runs out.
+        "models": [
+            "gemini-3.8-flash",
+            "gemini-3.7-flash",
+            "gemini-3.6-flash",
+            "gemini-3.5-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-2.5-pro",
+        ],
     },
     "groq": {
         "label": "Groq",
@@ -37,6 +46,15 @@ PROVIDERS = {
         "free": True,
     },
 }
+
+# Quota exhausted, model unknown/retired, or temporarily overloaded: worth trying the next model.
+FALLBACK_STATUSES = {404, 429, 500, 503}
+
+
+class LLMHTTPError(RuntimeError):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
 
 
 def missing_config(settings):
@@ -85,7 +103,7 @@ def _post_json(url, payload, headers, timeout=90):
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", errors="ignore")[:300]
-        raise RuntimeError(f"HTTP {e.code}: {detail}") from None
+        raise LLMHTTPError(e.code, f"HTTP {e.code}: {detail}") from None
     except urllib.error.URLError as e:
         raise RuntimeError(f"Bağlantı kurulamadı: {e.reason}") from None
 
@@ -108,14 +126,29 @@ def _call_gemini(settings, model, system_prompt, user_message):
     payload = {
         "system_instruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_message}]}],
-        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 1200},
+        # Newer Gemini models spend output tokens on thinking, so leave generous headroom.
+        "generationConfig": {"responseMimeType": "application/json", "maxOutputTokens": 8192},
     }
     data = _post_json(url, payload, {"x-goog-api-key": settings["gemini_api_key"]})
     try:
         parts = data["candidates"][0]["content"]["parts"]
     except (KeyError, IndexError):
         raise RuntimeError(f"Gemini boş cevap döndü: {str(data)[:300]}") from None
-    return "".join(p.get("text", "") for p in parts)
+    return "".join(p.get("text", "") for p in parts if not p.get("thought"))
+
+
+def _call_gemini_with_fallback(settings, model, system_prompt, user_message):
+    """Try the chosen model, then the other free-tier models, until one answers."""
+    chain = [model] + [m for m in PROVIDERS["gemini"]["models"] if m != model]
+    errors = []
+    for candidate in chain:
+        try:
+            return _call_gemini(settings, candidate, system_prompt, user_message), candidate
+        except LLMHTTPError as e:
+            if e.status not in FALLBACK_STATUSES:
+                raise
+            errors.append(f"{candidate}: HTTP {e.status}")
+    raise RuntimeError("Hiçbir Gemini modeli cevap vermedi (kota dolmuş olabilir): " + "; ".join(errors))
 
 
 def _call_openai_compatible(base_url, api_key, model, system_prompt, user_message, extra_headers=None):
@@ -156,7 +189,7 @@ def _parse_decision(text):
 def generate_reply(settings, sender, subject, body):
     """Ask the selected LLM whether this email deserves a reply, and if so, draft one.
 
-    Returns a dict: {"should_reply": bool, "reason": str, "reply": str}
+    Returns a dict: {"should_reply": bool, "reason": str, "reply": str, "model": str}
     """
     provider = settings.get("llm_provider", "anthropic")
     info = PROVIDERS[provider]
@@ -166,7 +199,7 @@ def generate_reply(settings, sender, subject, body):
     if provider == "anthropic":
         text = _call_anthropic(settings, model, system_prompt, user_message)
     elif provider == "gemini":
-        text = _call_gemini(settings, model, system_prompt, user_message)
+        text, model = _call_gemini_with_fallback(settings, model, system_prompt, user_message)
     elif provider == "ollama":
         base = settings.get("ollama_url", "http://localhost:11434").rstrip("/") + "/v1"
         text = _call_openai_compatible(base, None, model, system_prompt, user_message)
@@ -176,4 +209,6 @@ def generate_reply(settings, sender, subject, body):
             info["base_url"], settings[info["key_field"]], model, system_prompt, user_message, extra
         )
 
-    return _parse_decision(text)
+    decision = _parse_decision(text)
+    decision["model"] = model
+    return decision

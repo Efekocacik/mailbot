@@ -10,7 +10,7 @@ const STATUS_LABELS = {
 const SECRET_KEYS = ["anthropic_api_key", "gemini_api_key", "groq_api_key", "openrouter_api_key"];
 
 const PROVIDER_HINTS = {
-  gemini: 'Ücretsiz anahtar: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> — Google hesabınızla giriş yapıp "Create API key" deyin.',
+  gemini: 'Ücretsiz anahtar: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> — Google hesabınızla giriş yapıp "Create API key" deyin. Varsayılan model en güçlü ücretsiz model olan <strong>Gemini 3.8 Flash</strong>; günlük kota dolarsa bot otomatik olarak sıradaki ücretsiz modele geçer.<br><strong>Gizlilik:</strong> Google, ücretsiz katmanda gönderilen verileri ürünlerini geliştirmek için kullanabilir — yani gelen e-postalarınızın içeriği de. Hassas yazışmalarınız varsa ücretli katmanı, Claude\'u veya bilgisayarınızda çalışan Ollama\'yı tercih edin.',
   groq: 'Ücretsiz anahtar: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> — çok hızlı, dakikalık istek sınırı var.',
   openrouter: 'Ücretsiz anahtar: <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> — adı ":free" ile biten modeller ücretsizdir.',
   ollama: 'Anahtar gerekmez. <a href="https://ollama.com/download" target="_blank" rel="noopener">ollama.com</a> adresinden kurup terminalde <code>ollama pull llama3.1</code> çalıştırın.',
@@ -28,6 +28,8 @@ function updateProviderUI() {
   });
   $("providerHint").innerHTML = PROVIDER_HINTS[p] || "";
   $("llm_model").placeholder = providers[p] ? providers[p].default_model : "";
+  const models = (providers[p] && providers[p].models) || [];
+  $("modelOptions").innerHTML = models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
 }
 
 $("llm_provider").addEventListener("change", () => {
@@ -233,7 +235,7 @@ async function loadLogs() {
           <div class="log-subject">${escapeHtml(log.subject)}</div>
           ${reply}
           ${reason}
-          <div class="log-time">${escapeHtml(log.timestamp)}</div>
+          <div class="log-time">${escapeHtml(log.timestamp)}${log.model ? " · " + escapeHtml(log.model) : ""}</div>
         </div>`;
     })
     .join("");
@@ -262,7 +264,8 @@ $("testLlmBtn").addEventListener("click", async () => {
       <div class="log-subject" style="margin-top:12px"><strong>Botun cevabı</strong>
         <span class="badge ${d.should_reply ? "sent" : "skipped"}">${d.should_reply ? "Cevap verir" : "Atlar"}</span></div>
       ${d.reply ? `<div class="log-reply">${escapeHtml(d.reply)}</div>` : ""}
-      <div class="log-reason">${escapeHtml(d.reason)}</div>`;
+      <div class="log-reason">${escapeHtml(d.reason)}</div>
+      <div class="log-reason">Kullanılan model: ${escapeHtml(d.model)}</div>`;
   } catch (e) {
     box.innerHTML = `<h2>Test başarısız</h2><div class="log-reason msg err">${escapeHtml(e.message)}</div>`;
   } finally {
