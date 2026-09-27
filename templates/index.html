@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Mail Bot</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">📬 Mail Bot</div>
+    <div class="status-pill" id="statusPill">
+      <span class="dot" id="statusDot"></span>
+      <span id="statusText">Durum kontrol ediliyor…</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="settings">Ayarlar</button>
+      <button class="tab-btn" data-tab="logs">Kayıtlar</button>
+    </nav>
+
+    <section id="tab-settings" class="tab-panel active">
+      <div class="card">
+        <h2>Bağlantı</h2>
+        <div class="row">
+          <label>Sağlayıcı
+            <select id="provider">
+              <option value="gmail">Gmail</option>
+              <option value="outlook">Outlook / Office365</option>
+              <option value="yahoo">Yahoo</option>
+              <option value="yandex">Yandex</option>
+              <option value="custom">Diğer (manuel)</option>
+            </select>
+          </label>
+          <label>E-posta adresi
+            <input type="email" id="email" placeholder="ornek@gmail.com">
+          </label>
+        </div>
+        <div class="row">
+          <label>Uygulama şifresi (App Password)
+            <input type="password" id="app_password" placeholder="•••• •••• •••• ••••">
+          </label>
+          <label>Görünen ad (isteğe bağlı)
+            <input type="text" id="display_name" placeholder="Adınız Soyadınız">
+          </label>
+        </div>
+        <div class="row custom-hosts" id="customHosts" hidden>
+          <label>IMAP sunucu:port
+            <input type="text" id="imap_combo" placeholder="imap.example.com:993">
+          </label>
+          <label>SMTP sunucu:port
+            <input type="text" id="smtp_combo" placeholder="smtp.example.com:587">
+          </label>
+        </div>
+        <p class="hint">
+          Gmail için normal şifreniz çalışmaz — Google hesabınızda 2 adımlı doğrulamayı açıp bir
+          <strong>Uygulama Şifresi</strong> oluşturmanız gerekir. Ayrıntılar için aşağıdaki
+          <a href="#help">kurulum notlarına</a> bakın.
+        </p>
+      </div>
+
+      <div class="card">
+        <h2>Yapay zeka</h2>
+        <div class="row">
+          <label>Sağlayıcı
+            <select id="llm_provider">
+              <option value="gemini">Google Gemini — ücretsiz kota</option>
+              <option value="groq">Groq — ücretsiz kota</option>
+              <option value="openrouter">OpenRouter — ücretsiz modeller</option>
+              <option value="ollama">Ollama — bilgisayarınızda, tamamen ücretsiz</option>
+              <option value="anthropic">Claude (Anthropic) — ücretli, en iyi kalite</option>
+            </select>
+          </label>
+          <label>Model (boş bırakırsanız varsayılan)
+            <input type="text" id="llm_model" placeholder="">
+          </label>
+        </div>
+        <div class="row" data-provider="anthropic">
+          <label>Anthropic API anahtarı
+            <input type="password" id="anthropic_api_key" placeholder="sk-ant-...">
+          </label>
+        </div>
+        <div class="row" data-provider="gemini">
+          <label>Gemini API anahtarı
+            <input type="password" id="gemini_api_key" placeholder="AIza...">
+          </label>
+        </div>
+        <div class="row" data-provider="groq">
+          <label>Groq API anahtarı
+            <input type="password" id="groq_api_key" placeholder="gsk_...">
+          </label>
+        </div>
+        <div class="row" data-provider="openrouter">
+          <label>OpenRouter API anahtarı
+            <input type="password" id="openrouter_api_key" placeholder="sk-or-...">
+          </label>
+        </div>
+        <div class="row" data-provider="ollama">
+          <label>Ollama adresi
+            <input type="text" id="ollama_url" placeholder="http://localhost:11434">
+          </label>
+        </div>
+        <p class="hint" id="providerHint"></p>
+        <div class="row">
+          <label class="full">Cevap tarzı talimatı
+            <textarea id="persona_instructions" rows="3" placeholder="Örn: Samimi ama profesyonel bir dille, Türkçe ve kısa cevap ver."></textarea>
+          </label>
+        </div>
+        <div class="row">
+          <label class="full">İmza (isteğe bağlı)
+            <textarea id="signature" rows="2" placeholder="Örn: Saygılarımla, Ad Soyad"></textarea>
+          </label>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Davranış</h2>
+        <div class="row">
+          <label>Kontrol sıklığı (saniye)
+            <input type="number" id="poll_interval_seconds" min="15" step="15" value="60">
+          </label>
+          <label class="switch-label">
+            <span>Deneme modu (e-posta gönderme, sadece kaydet)</span>
+            <label class="switch">
+              <input type="checkbox" id="dry_run">
+              <span class="slider"></span>
+            </label>
+          </label>
+        </div>
+        <div class="row">
+          <label class="full">Yok sayılacak gönderen anahtar kelimeleri (virgülle ayırın)
+            <input type="text" id="ignore_keywords" placeholder="noreply, bildirim@, mailer-daemon">
+          </label>
+        </div>
+      </div>
+
+      <div class="actions">
+        <button id="saveBtn" class="btn primary">Ayarları Kaydet</button>
+        <button id="testLlmBtn" class="btn">Yapay Zekayı Test Et</button>
+        <span id="saveMsg" class="msg"></span>
+      </div>
+      <div class="card" id="testResult" hidden></div>
+
+      <div class="card" id="help">
+        <h2>Nasıl çalışır?</h2>
+        <ol class="help-list">
+          <li>Yukarıdaki bilgileri doldurup <strong>Ayarları Kaydet</strong>'e basın.</li>
+          <li>Gmail kullanıyorsanız: Google Hesabı → Güvenlik → 2 Adımlı Doğrulama'yı açın, sonra
+            "Uygulama şifreleri" bölümünden yeni bir şifre oluşturup buraya yapıştırın.</li>
+          <li>Bir yapay zeka sağlayıcısı seçin ve anahtarını yapıştırın. En kolay ücretsiz seçenek
+            <strong>Gemini</strong>: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>
+            adresinden Google hesabınızla tek tıkla anahtar alabilirsiniz. Sonra
+            <strong>Yapay Zekayı Test Et</strong> ile örnek bir e-postaya nasıl cevap verdiğini görün.</li>
+          <li>Önce <strong>Deneme modu</strong>nu açık bırakıp bir süre çalıştırın; "Kayıtlar" sekmesinde
+            botun ne cevap vereceğini görüp emin olunca modu kapatabilirsiniz.</li>
+          <li>Alt kısımdaki <strong>Botu Başlat</strong> düğmesine basın.</li>
+        </ol>
+      </div>
+    </section>
+
+    <section id="tab-logs" class="tab-panel">
+      <div class="card">
+        <div class="logs-header">
+          <h2>İşlenen e-postalar</h2>
+          <button id="refreshLogsBtn" class="btn small">Yenile</button>
+        </div>
+        <div id="logsList" class="logs-list">
+          <p class="empty">Henüz kayıt yok.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="bottombar">
+    <button id="checkNowBtn" class="btn">Şimdi Kontrol Et</button>
+    <button id="toggleBtn" class="btn primary large">Botu Başlat</button>
+    <span id="footerMsg" class="msg"></span>
+  </footer>
+
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
