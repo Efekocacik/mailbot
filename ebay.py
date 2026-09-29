@@ -97,13 +97,22 @@ class EbayClient:
         return self._send(req, f"eBay API hatası ({method} {path})")
 
     # ---- Message API ----------------------------------------------------
-    def unread_conversations(self, limit=50):
-        data = self._call("GET", "api", "/commerce/message/v1/conversation", {
-            "conversation_type": "FROM_MEMBERS",
-            "conversation_status": "UNREAD",
-            "limit": limit,
-        })
-        return data.get("conversations") or []
+    def unread_conversations(self, max_conversations=200):
+        # The API caps a page at 50 and requires offset to be a multiple of limit.
+        page, offset, conversations = 50, 0, []
+        while len(conversations) < max_conversations:
+            data = self._call("GET", "api", "/commerce/message/v1/conversation", {
+                "conversation_type": "FROM_MEMBERS",
+                "conversation_status": "UNREAD",
+                "limit": page,
+                "offset": offset,
+            })
+            batch = data.get("conversations") or []
+            conversations.extend(batch)
+            if len(batch) < page or not data.get("next"):
+                break
+            offset += page
+        return conversations[:max_conversations]
 
     def conversation_messages(self, conversation_id, limit=50):
         data = self._call(
@@ -291,6 +300,8 @@ def build_prompts(settings, buyer, history, order):
         "decides that separately. If a refund might be appropriate, say you are looking into it and will get "
         "back to them very shortly.\n"
         "- Never invent tracking numbers, dates, prices or policies. Only use the order details provided.\n"
+        "- Attachments (e.g. photos) are only listed by type; you cannot see them, so never describe their "
+        "content. You may thank the buyer for sending them.\n"
         "- Do not include email addresses, phone numbers, links, or suggest moving the conversation off eBay.\n"
         "- Keep the reply under 1500 characters.\n\n"
         "Saved templates (choose one by its exact name only if it clearly fits the buyer's latest message):\n"
@@ -311,7 +322,9 @@ def build_prompts(settings, buyer, history, order):
     lines = []
     for m in history[-10:]:
         who = "buyer" if (m.get("senderUsername") or "").lower() == buyer.lower() else "seller"
-        lines.append(f"[{who}] {_clean_text(m.get('messageBody'))}")
+        media = m.get("messageMedia") or []
+        attached = f" [attached {len(media)} file(s): {', '.join(x.get('mediaType', 'file') for x in media)}]" if media else ""
+        lines.append(f"[{who}] {_clean_text(m.get('messageBody'))}{attached}")
     order_text = json.dumps(order, ensure_ascii=False, indent=2) if order else "No matching order was found."
     user_message = (
         f"Buyer username: {buyer}\n\nOrder details:\n{order_text}\n\n"
@@ -381,9 +394,11 @@ class EbayProcessor:
     def _handle(self, conv, latest, buyer, seen_key):
         conv_id = conv["conversationId"]
         notes = []
-        history = sorted(self.client.conversation_messages(conv_id), key=lambda m: m.get("createdDate", ""))
-        if not history:
-            history = [latest]
+        history = self.client.conversation_messages(conv_id)
+        # Only one page (max 50) is fetched; make sure the message we're answering is always included.
+        if not any(m.get("messageId") == latest.get("messageId") for m in history):
+            history.append(latest)
+        history.sort(key=lambda m: m.get("createdDate", ""))
 
         try:
             order = self._find_order(buyer, conv.get("referenceId"))
@@ -549,7 +564,7 @@ def reject_refund(storage, refund_id):
 
 def test_connection(settings):
     client = EbayClient(settings)
-    unread = len(client.unread_conversations(limit=50))
+    unread = len(client.unread_conversations(max_conversations=50))
     lines = [f"Mesajlar: bağlantı başarılı, {unread} okunmamış alıcı konuşması var."]
     try:
         orders = client.recent_orders(days=30, max_orders=200)
