@@ -19,11 +19,113 @@
     <nav class="tabs">
       <button class="tab-btn active" data-tab="settings">Ayarlar</button>
       <button class="tab-btn" data-tab="logs">Kayıtlar</button>
+      <button class="tab-btn" data-tab="refunds" data-source="ebay">İadeler <span class="count" id="pendingCount" hidden></span></button>
     </nav>
 
     <section id="tab-settings" class="tab-panel active">
       <div class="card">
-        <h2>Bağlantı</h2>
+        <h2>Mesaj kaynağı</h2>
+        <div class="segmented" id="sourcePicker">
+          <button type="button" data-value="ebay">eBay mesajları</button>
+          <button type="button" data-value="gmail">E-posta (Gmail vb.)</button>
+        </div>
+        <p class="hint" id="sourceHint"></p>
+      </div>
+
+      <!-- ---------- eBay ---------- -->
+      <div class="card" data-source="ebay">
+        <h2>eBay bağlantısı</h2>
+        <div class="row">
+          <label>Ortam
+            <select id="ebay_env">
+              <option value="production">Gerçek hesap (Production)</option>
+              <option value="sandbox">Test hesabı (Sandbox)</option>
+            </select>
+          </label>
+          <label>eBay kullanıcı adınız (satıcı)
+            <input type="text" id="ebay_username" placeholder="magaza_adi">
+          </label>
+        </div>
+        <div class="row">
+          <label>Client ID (App ID)
+            <input type="text" id="ebay_client_id" placeholder="Adiniz-uygulama-PRD-...">
+          </label>
+          <label>Client Secret (Cert ID)
+            <input type="password" id="ebay_client_secret" placeholder="PRD-...">
+          </label>
+        </div>
+        <div class="row">
+          <label class="full">Refresh Token (User Token)
+            <input type="password" id="ebay_refresh_token" placeholder="v^1.1#i^1#...">
+          </label>
+        </div>
+        <div class="actions tight">
+          <button id="ebayTestBtn" class="btn small">eBay bağlantısını test et</button>
+          <span id="ebayTestMsg" class="msg"></span>
+        </div>
+        <details class="hint">
+          <summary>Bu bilgileri nereden alırım?</summary>
+          <ol class="help-list">
+            <li><a href="https://developer.ebay.com/signin" target="_blank" rel="noopener">developer.ebay.com</a>
+              adresinde ücretsiz bir geliştirici hesabı açın.</li>
+            <li><strong>Application Keys</strong> sayfasında bir <em>Production</em> anahtar seti oluşturun;
+              <strong>App ID</strong> = Client ID, <strong>Cert ID</strong> = Client Secret.</li>
+            <li><strong>User Tokens</strong> sayfasında "Get a Token from eBay via Your Application" deyin,
+              satıcı hesabınızla giriş yapıp izin verin. Kapsamlarda (scopes) şunlar seçili olmalı:
+              <code>commerce.message</code>, <code>sell.fulfillment</code>, <code>sell.finances</code>.
+              Size verilen <strong>Refresh Token</strong>'ı buraya yapıştırın (yaklaşık 18 ay geçerlidir).</li>
+            <li>eBay, gerçek anahtarları açmadan önce "Marketplace Account Deletion" bildirimleri için
+              bir ayar yapmanızı ister — geliştirici panelindeki yönergeleri izleyin.</li>
+          </ol>
+        </details>
+      </div>
+
+      <div class="card" data-source="ebay">
+        <h2>Hazır mesajlar</h2>
+        <p class="hint">Alıcının mesajı bir hazır mesajın "ne zaman" açıklamasına uyuyorsa, yapay zeka o mesajı seçer ve
+          aşağıdaki bilgiler siparişten otomatik doldurulur. Uymayan mesajlara yapay zeka kendisi nazik bir cevap yazar.</p>
+        <p class="hint placeholders">
+          <code>{buyer_name}</code> <code>{item_title}</code> <code>{order_id}</code> <code>{tracking_number}</code>
+          <code>{carrier}</code> <code>{shipped_date}</code> <code>{days_since_shipped}</code> <code>{order_total}</code>
+        </p>
+        <div id="templatesList"></div>
+        <button id="addTemplateBtn" class="btn small" type="button">+ Hazır mesaj ekle</button>
+      </div>
+
+      <div class="card" data-source="ebay">
+        <h2>İadeler</h2>
+        <p class="hint">Yapay zeka yalnızca iade <em>önerir</em>. Karar aşağıdaki kurallarla verilir; alıcının mesajı bu
+          kuralları değiştiremez. Varsayılan olarak her iade <strong>İadeler</strong> sekmesinde sizin onayınızı bekler.</p>
+        <div class="row">
+          <label class="switch-label full">
+            <span>Kurallara uyan iadeleri otomatik yap</span>
+            <label class="switch">
+              <input type="checkbox" id="auto_refund">
+              <span class="slider"></span>
+            </label>
+          </label>
+        </div>
+        <div class="row">
+          <label>En fazla otomatik iade tutarı (£)
+            <input type="number" id="refund_max_amount" min="0" step="1">
+          </label>
+          <label>"Ulaşmadı" iadesi için kargodan sonra en az (gün)
+            <input type="number" id="refund_min_days_after_shipping" min="0" step="1">
+          </label>
+          <label>Günde en fazla otomatik iade
+            <input type="number" id="refund_daily_limit" min="0" step="1">
+          </label>
+        </div>
+        <div class="row">
+          <label class="full">İade yapıldığında alıcıya gidecek mesaj (<code>{refund_amount}</code> iade tutarıdır)
+            <textarea id="refund_message" rows="6"></textarea>
+          </label>
+        </div>
+      </div>
+
+      <!-- ---------- E-posta ---------- -->
+      <div class="card" data-source="gmail">
+        <h2>E-posta bağlantısı</h2>
         <div class="row">
           <label>Sağlayıcı
             <select id="provider">
@@ -56,11 +158,11 @@
         </div>
         <p class="hint">
           Gmail için normal şifreniz çalışmaz — Google hesabınızda 2 adımlı doğrulamayı açıp bir
-          <strong>Uygulama Şifresi</strong> oluşturmanız gerekir. Ayrıntılar için aşağıdaki
-          <a href="#help">kurulum notlarına</a> bakın.
+          <strong>Uygulama Şifresi</strong> oluşturmanız gerekir.
         </p>
       </div>
 
+      <!-- ---------- Ortak ---------- -->
       <div class="card">
         <h2>Yapay zeka</h2>
         <div class="row">
@@ -104,12 +206,18 @@
           </label>
         </div>
         <p class="hint" id="providerHint"></p>
-        <div class="row">
+        <div class="row" data-source="ebay">
+          <label class="full">Yapay zekaya ek talimat (isteğe bağlı)
+            <textarea id="ebay_instructions" rows="3" placeholder="Örn: Mağaza adımız Cozy Ceramics. Ürünlerimiz el yapımıdır, küçük renk farkları olabilir."></textarea>
+          </label>
+        </div>
+        <p class="hint" data-source="ebay">eBay cevapları her zaman çok nazik ve sıcak bir İngiliz İngilizcesiyle yazılır.</p>
+        <div class="row" data-source="gmail">
           <label class="full">Cevap tarzı talimatı
             <textarea id="persona_instructions" rows="3" placeholder="Örn: Samimi ama profesyonel bir dille, Türkçe ve kısa cevap ver."></textarea>
           </label>
         </div>
-        <div class="row">
+        <div class="row" data-source="gmail">
           <label class="full">İmza (isteğe bağlı)
             <textarea id="signature" rows="2" placeholder="Örn: Saygılarımla, Ad Soyad"></textarea>
           </label>
@@ -123,14 +231,14 @@
             <input type="number" id="poll_interval_seconds" min="15" step="15" value="60">
           </label>
           <label class="switch-label">
-            <span>Deneme modu (e-posta gönderme, sadece kaydet)</span>
+            <span>Deneme modu (hiçbir şey gönderme / iade yapma, sadece kaydet)</span>
             <label class="switch">
               <input type="checkbox" id="dry_run">
               <span class="slider"></span>
             </label>
           </label>
         </div>
-        <div class="row">
+        <div class="row" data-source="gmail">
           <label class="full">Yok sayılacak gönderen anahtar kelimeleri (virgülle ayırın)
             <input type="text" id="ignore_keywords" placeholder="noreply, bildirim@, mailer-daemon">
           </label>
@@ -147,15 +255,13 @@
       <div class="card" id="help">
         <h2>Nasıl çalışır?</h2>
         <ol class="help-list">
-          <li>Yukarıdaki bilgileri doldurup <strong>Ayarları Kaydet</strong>'e basın.</li>
-          <li>Gmail kullanıyorsanız: Google Hesabı → Güvenlik → 2 Adımlı Doğrulama'yı açın, sonra
-            "Uygulama şifreleri" bölümünden yeni bir şifre oluşturup buraya yapıştırın.</li>
-          <li>Bir yapay zeka sağlayıcısı seçin ve anahtarını yapıştırın. En kolay ücretsiz seçenek
-            <strong>Gemini</strong>: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>
-            adresinden Google hesabınızla tek tıkla anahtar alabilirsiniz. Sonra
-            <strong>Yapay Zekayı Test Et</strong> ile örnek bir e-postaya nasıl cevap verdiğini görün.</li>
-          <li>Önce <strong>Deneme modu</strong>nu açık bırakıp bir süre çalıştırın; "Kayıtlar" sekmesinde
-            botun ne cevap vereceğini görüp emin olunca modu kapatabilirsiniz.</li>
+          <li>Mesaj kaynağını seçin ve bağlantı bilgilerini girin.</li>
+          <li>Bir yapay zeka sağlayıcısı seçip anahtarını yapıştırın (en kolay ücretsiz seçenek
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Gemini</a>).</li>
+          <li><strong>Ayarları Kaydet</strong>, sonra <strong>Yapay Zekayı Test Et</strong> ile örnek bir
+            mesaja nasıl cevap verdiğini görün.</li>
+          <li>Önce <strong>Deneme modu</strong> açıkken çalıştırın; "Kayıtlar" sekmesinden botun ne yapacağını
+            görüp emin olunca kapatın.</li>
           <li>Alt kısımdaki <strong>Botu Başlat</strong> düğmesine basın.</li>
         </ol>
       </div>
@@ -164,12 +270,26 @@
     <section id="tab-logs" class="tab-panel">
       <div class="card">
         <div class="logs-header">
-          <h2>İşlenen e-postalar</h2>
+          <h2>İşlenen mesajlar</h2>
           <button id="refreshLogsBtn" class="btn small">Yenile</button>
         </div>
         <div id="logsList" class="logs-list">
           <p class="empty">Henüz kayıt yok.</p>
         </div>
+      </div>
+    </section>
+
+    <section id="tab-refunds" class="tab-panel">
+      <div class="card">
+        <div class="logs-header">
+          <h2>Onay bekleyen iadeler</h2>
+          <button id="refreshRefundsBtn" class="btn small">Yenile</button>
+        </div>
+        <div id="pendingList" class="logs-list"></div>
+      </div>
+      <div class="card">
+        <h2>Geçmiş</h2>
+        <div id="refundHistory" class="logs-list"></div>
       </div>
     </section>
   </main>

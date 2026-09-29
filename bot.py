@@ -8,6 +8,7 @@ from email.header import decode_header
 from email.mime.text import MIMEText
 from email.utils import make_msgid, parseaddr
 
+from ebay import EbayProcessor, missing_ebay_config
 from llm import generate_reply, missing_config
 
 
@@ -17,6 +18,8 @@ class EmailBot:
         self._thread = None
         self._stop_event = threading.Event()
         self._status_lock = threading.Lock()
+        # "Check now" and the background loop must never process the same messages concurrently.
+        self._check_lock = threading.Lock()
         self._status = {"running": False, "last_check": None, "last_error": None}
 
     # ---- status -----------------------------------------------------
@@ -29,13 +32,19 @@ class EmailBot:
             self._status.update(kwargs)
 
     # ---- lifecycle ----------------------------------------------------
+    def _config_error(self, settings):
+        if settings.get("source") == "ebay":
+            error = missing_ebay_config(settings)
+        elif not settings.get("email") or not settings.get("app_password"):
+            error = "Önce e-posta adresini ve uygulama şifresini kaydedin."
+        else:
+            error = None
+        return error or missing_config(settings)
+
     def start(self):
-        settings = self.storage.get_settings()
-        if not settings.get("email") or not settings.get("app_password"):
-            return False, "Önce e-posta adresini ve uygulama şifresini kaydedin."
-        llm_error = missing_config(settings)
-        if llm_error:
-            return False, llm_error
+        error = self._config_error(self.storage.get_settings())
+        if error:
+            return False, error
         if self._thread and self._thread.is_alive():
             return True, "Bot zaten çalışıyor."
 
@@ -51,10 +60,13 @@ class EmailBot:
         return True, "Bot durduruldu."
 
     def check_now(self):
+        error = self._config_error(self.storage.get_settings())
+        if error:
+            return False, error
         try:
             count = self._check_once()
             self._set_status(last_error=None)
-            return True, f"{count} yeni e-posta kontrol edildi."
+            return True, f"{count} yeni mesaj işlendi."
         except Exception as e:
             self._set_status(last_error=str(e))
             return False, str(e)
@@ -123,8 +135,14 @@ class EmailBot:
 
     # ---- core loop ----------------------------------------------------
     def _check_once(self):
-        settings = self.storage.get_settings()
-        self._set_status(last_check=time.strftime("%Y-%m-%d %H:%M:%S"))
+        with self._check_lock:
+            settings = self.storage.get_settings()
+            self._set_status(last_check=time.strftime("%Y-%m-%d %H:%M:%S"))
+            if settings.get("source") == "ebay":
+                return EbayProcessor(self.storage, settings).check()
+            return self._check_imap(settings)
+
+    def _check_imap(self, settings):
         seen_ids = self.storage.get_seen_ids()
 
         imap = imaplib.IMAP4_SSL(settings["imap_host"], int(settings["imap_port"]))

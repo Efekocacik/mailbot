@@ -170,14 +170,22 @@ def _call_openai_compatible(base_url, api_key, model, system_prompt, user_messag
         raise RuntimeError(f"Beklenmeyen cevap: {str(data)[:300]}") from None
 
 
-def _parse_decision(text):
+def parse_json(text):
+    """Pull the first JSON object out of a model response; None if there isn't a valid one."""
     text = re.sub(r"```(?:json)?", "", text).strip()
     match = re.search(r"\{.*\}", text, flags=re.DOTALL)
     if not match:
-        return {"should_reply": False, "reason": "Model cevabı ayrıştırılamadı", "reply": ""}
+        return None
     try:
         data = json.loads(match.group(0))
     except Exception:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _parse_decision(text):
+    data = parse_json(text)
+    if data is None:
         return {"should_reply": False, "reason": "Model cevabı ayrıştırılamadı", "reply": ""}
     return {
         "should_reply": bool(data.get("should_reply")),
@@ -191,10 +199,18 @@ def generate_reply(settings, sender, subject, body):
 
     Returns a dict: {"should_reply": bool, "reason": str, "reply": str, "model": str}
     """
+    system_prompt, user_message = _build_prompts(settings, sender, subject, body)
+    text, model = complete(settings, system_prompt, user_message)
+    decision = _parse_decision(text)
+    decision["model"] = model
+    return decision
+
+
+def complete(settings, system_prompt, user_message):
+    """Send one prompt to the selected provider. Returns (response_text, model_used)."""
     provider = settings.get("llm_provider", "anthropic")
     info = PROVIDERS[provider]
     model = (settings.get("llm_model") or "").strip() or info["default_model"]
-    system_prompt, user_message = _build_prompts(settings, sender, subject, body)
 
     if provider == "anthropic":
         text = _call_anthropic(settings, model, system_prompt, user_message)
@@ -208,7 +224,4 @@ def generate_reply(settings, sender, subject, body):
         text = _call_openai_compatible(
             info["base_url"], settings[info["key_field"]], model, system_prompt, user_message, extra
         )
-
-    decision = _parse_decision(text)
-    decision["model"] = model
-    return decision
+    return text, model

@@ -8,8 +8,27 @@ DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 LOGS_FILE = os.path.join(DATA_DIR, "logs.json")
 SEEN_FILE = os.path.join(DATA_DIR, "seen_ids.json")
+REFUNDS_FILE = os.path.join(DATA_DIR, "refunds.json")
+
+DEFAULT_WISMO_TEMPLATE = (
+    "Hi {buyer_name},\n\n"
+    "Thank you so much for getting in touch, and I'm really sorry your order hasn't reached you yet. "
+    "Your parcel was sent on {shipped_date} with {carrier}, and the tracking number is {tracking_number}.\n\n"
+    "Deliveries can sometimes take a few extra days, so please allow a little more time. "
+    "If it still hasn't arrived in the next few days, just let me know and I'll sort it out for you straight away.\n\n"
+    "Kind regards"
+)
+
+DEFAULT_REFUND_MESSAGE = (
+    "Hi {buyer_name},\n\n"
+    "I'm so sorry for the trouble with your order. I've issued a full refund of {refund_amount} - "
+    "it should appear on your original payment method within a few working days.\n\n"
+    "Thank you for your patience, and apologies again.\n\n"
+    "Kind regards"
+)
 
 DEFAULT_SETTINGS = {
+    "source": "ebay",
     "email": "",
     "app_password": "",
     "display_name": "",
@@ -33,6 +52,25 @@ DEFAULT_SETTINGS = {
         "notifications@", "bildirim@", "bounce@",
     ],
     "dry_run": True,
+    "ebay_env": "production",
+    "ebay_username": "",
+    "ebay_client_id": "",
+    "ebay_client_secret": "",
+    "ebay_refresh_token": "",
+    "ebay_instructions": "",
+    "templates": [
+        {
+            "name": "Siparişim nerede",
+            "when": "The buyer asks where their order is, says it has not arrived / not been received, "
+                    "or asks for tracking information.",
+            "text": DEFAULT_WISMO_TEMPLATE,
+        }
+    ],
+    "refund_message": DEFAULT_REFUND_MESSAGE,
+    "auto_refund": False,
+    "refund_max_amount": 30,
+    "refund_min_days_after_shipping": 10,
+    "refund_daily_limit": 3,
 }
 
 PROVIDER_PRESETS = {
@@ -42,7 +80,10 @@ PROVIDER_PRESETS = {
     "yandex": {"imap_host": "imap.yandex.com", "imap_port": 993, "smtp_host": "smtp.yandex.com", "smtp_port": 587},
 }
 
-SECRET_FIELDS = ("app_password", "anthropic_api_key", "gemini_api_key", "groq_api_key", "openrouter_api_key")
+SECRET_FIELDS = (
+    "app_password", "anthropic_api_key", "gemini_api_key", "groq_api_key", "openrouter_api_key",
+    "ebay_client_secret", "ebay_refresh_token",
+)
 
 
 class Storage:
@@ -55,6 +96,8 @@ class Storage:
             self._write(LOGS_FILE, [])
         if not os.path.exists(SEEN_FILE):
             self._write(SEEN_FILE, [])
+        if not os.path.exists(REFUNDS_FILE):
+            self._write(REFUNDS_FILE, [])
 
     def _read(self, path, default):
         try:
@@ -120,3 +163,51 @@ class Storage:
             seen.append(message_id)
             seen = seen[-5000:]
             self._write(SEEN_FILE, seen)
+
+    # ---- refunds (eBay) --------------------------------------------------
+    def get_refunds(self):
+        with self._lock:
+            return self._read(REFUNDS_FILE, [])[::-1]
+
+    def get_refund(self, refund_id):
+        with self._lock:
+            for r in self._read(REFUNDS_FILE, []):
+                if r["id"] == refund_id:
+                    return r
+            return None
+
+    def add_refund(self, entry):
+        with self._lock:
+            refunds = self._read(REFUNDS_FILE, [])
+            entry = dict(entry)
+            entry["id"] = str(uuid.uuid4())
+            entry["created"] = datetime.now().isoformat(timespec="seconds")
+            refunds.append(entry)
+            self._write(REFUNDS_FILE, refunds[-1000:])
+            return entry
+
+    def update_refund(self, refund_id, **fields):
+        with self._lock:
+            refunds = self._read(REFUNDS_FILE, [])
+            for r in refunds:
+                if r["id"] == refund_id:
+                    r.update(fields)
+                    r["updated"] = datetime.now().isoformat(timespec="seconds")
+            self._write(REFUNDS_FILE, refunds)
+
+    def count_auto_refunds_today(self):
+        today = datetime.now().date().isoformat()
+        with self._lock:
+            return sum(
+                1 for r in self._read(REFUNDS_FILE, [])
+                if r.get("auto") and r.get("status") == "refunded"
+                and (r.get("updated") or r["created"]).startswith(today)
+            )
+
+    def order_has_refund_entry(self, order_id):
+        """True if this order already has a pending or completed refund, so we never double-refund."""
+        with self._lock:
+            return any(
+                r.get("order_id") == order_id and r.get("status") in ("pending", "refunded")
+                for r in self._read(REFUNDS_FILE, [])
+            )
