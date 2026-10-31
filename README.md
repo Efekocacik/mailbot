@@ -18,6 +18,39 @@ python3 app.py
 
 Tarayıcıda [http://localhost:5050](http://localhost:5050) adresini açın.
 
+## Yerel yapay zeka (Ollama) — varsayılan
+
+Bot varsayılan olarak bilgisayarınızda çalışan bir dil modeli kullanır: alıcı mesajları hiçbir
+bulut servisine gitmez, API anahtarı ve ücret yoktur.
+
+```bash
+brew install ollama
+ollama serve                 # ayrı bir terminalde açık kalsın
+ollama pull qwen3.5:4b       # ~4 GB, bir kez
+```
+
+Modelleri harici diske koymak için `ollama serve` komutunu
+`OLLAMA_MODELS=/Volumes/SanDisk/ollama/models ollama serve` şeklinde başlatın.
+
+- Arayüzde Yapay zeka → **Ollama** seçiliyken kurulu modeller listelenir.
+- Ollama'nın yerel API'si (`/api/chat`) kullanılır; modelin "düşünme" adımı kapatılır
+  (`think: false`). Apple Silicon'daki MLX motoru JSON modunu desteklemediğinde (HTTP 501) bot
+  JSON modu olmadan tekrar dener.
+- Canlı kontrol: `.venv/bin/python3 tests/check_local_llm.py` beş örnek alıcı mesajını yerel
+  modelden geçirir ve sürelerini yazar. Apple M4 / 16 GB RAM'de `qwen3.5:4b` ile mesaj başına
+  4–12 saniye ölçüldü.
+- Ürün bilgilerini (malzeme, bakım, ölçü) "Yapay zekaya ek talimat" alanına yazın; model bu
+  bilgileri uydurmaz, bilmediğinde kontrol edip döneceğini söyler.
+
+## Testler
+
+```bash
+.venv/bin/python3 tests/test_ebay_flow.py
+```
+
+Sahte bir eBay API'si ve sahte bir model ile tüm eBay akışını (şablon, sipariş eşleştirme, iade
+kuralları, onay, deneme modu, tekrar cevap vermeme) ağ bağlantısı ve anahtar olmadan test eder.
+
 ## eBay entegrasyonu
 
 Arayüzde **Mesaj kaynağı → eBay mesajları** seçin.
@@ -81,7 +114,7 @@ iade yapılmaz ve kuyruğa da eklenmez; sadece kayıtlarda "ne olurdu" yazılır
    | Google Gemini | Ücretsiz kota | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | `gemini-3.8-flash` |
    | Groq | Ücretsiz kota | [console.groq.com/keys](https://console.groq.com/keys) | `llama-3.3-70b-versatile` |
    | OpenRouter | `:free` modeller ücretsiz | [openrouter.ai/keys](https://openrouter.ai/keys) | `meta-llama/llama-3.3-70b-instruct:free` |
-   | Ollama | Tamamen ücretsiz (bilgisayarınızda çalışır) | Anahtar gerekmez, [ollama.com](https://ollama.com/download) | `llama3.1` |
+   | **Ollama (varsayılan)** | Tamamen ücretsiz, yerel: mesajlar bilgisayardan çıkmaz | Anahtar gerekmez, [ollama.com](https://ollama.com/download) | `qwen3.5:4b` |
    | Claude (Anthropic) | Ücretli, en iyi kalite | [console.anthropic.com](https://console.anthropic.com/) | `claude-sonnet-5` |
 
    **Gemini ücretsiz katmanı (Eylül 2026 itibarıyla):** Ücretsiz modeller

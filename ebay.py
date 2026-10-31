@@ -300,6 +300,8 @@ def build_prompts(settings, buyer, history, order):
         "decides that separately. If a refund might be appropriate, say you are looking into it and will get "
         "back to them very shortly.\n"
         "- Never invent tracking numbers, dates, prices or policies. Only use the order details provided.\n"
+        "- Never invent product facts (materials, care such as dishwasher or microwave use, sizes, stock). "
+        "Answer them only from the seller's extra instructions; otherwise say you will check and reply shortly.\n"
         "- Attachments (e.g. photos) are only listed by type; you cannot see them, so never describe their "
         "content. You may thank the buyer for sending them.\n"
         "- Do not include email addresses, phone numbers, links, or suggest moving the conversation off eBay.\n"

@@ -41,9 +41,10 @@ PROVIDERS = {
     },
     "ollama": {
         "label": "Ollama (yerel)",
-        "default_model": "llama3.1",
+        "default_model": "qwen3.5:4b",
         "key_field": None,
         "free": True,
+        "local": True,
     },
 }
 
@@ -106,6 +107,58 @@ def _post_json(url, payload, headers, timeout=90):
         raise LLMHTTPError(e.code, f"HTTP {e.code}: {detail}") from None
     except urllib.error.URLError as e:
         raise RuntimeError(f"Bağlantı kurulamadı: {e.reason}") from None
+
+
+def _ollama_base(settings):
+    return (settings.get("ollama_url") or "http://localhost:11434").rstrip("/")
+
+
+def ollama_models(settings):
+    """Names of the models installed in the local Ollama server."""
+    try:
+        with urllib.request.urlopen(_ollama_base(settings) + "/api/tags", timeout=5) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.URLError as e:
+        raise RuntimeError(f"Ollama'ya ulaşılamadı ({_ollama_base(settings)}): {e.reason}") from None
+    return [m.get("name", "") for m in data.get("models") or [] if m.get("name")]
+
+
+def _call_ollama(settings, model, system_prompt, user_message):
+    # Native API: "format: json" keeps small models on valid JSON, and "think: false" skips the
+    # long reasoning pass that thinking models (qwen3.5, gemma4...) otherwise run first.
+    payload = {
+        "model": model,
+        "stream": False,
+        "format": "json",
+        "think": False,
+        "options": {"temperature": 0.3},
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_message},
+        ],
+    }
+    url = _ollama_base(settings) + "/api/chat"
+    # Some runtimes refuse an option (the MLX engine on Apple Silicon answers 501 to "format");
+    # drop the refused option and retry, since the prompt itself already asks for JSON.
+    for _ in range(3):
+        try:
+            data = _post_json(url, payload, {}, timeout=300)
+            break
+        except LLMHTTPError as e:
+            message = str(e).lower()
+            if "structured output" in message and "format" in payload:
+                payload.pop("format")
+            elif e.status == 400 and "think" in message and "think" in payload:
+                payload.pop("think")
+            elif e.status == 404 and "not found" in message:
+                raise RuntimeError(
+                    f"'{model}' modeli Ollama'da kurulu değil. Terminalde şunu çalıştırın: ollama pull {model}"
+                ) from None
+            else:
+                raise
+        except RuntimeError as e:
+            raise RuntimeError(f"{e} — Ollama açık mı? (terminalde: ollama serve)") from None
+    return (data.get("message") or {}).get("content", "")
 
 
 def _call_anthropic(settings, model, system_prompt, user_message):
@@ -172,6 +225,7 @@ def _call_openai_compatible(base_url, api_key, model, system_prompt, user_messag
 
 def parse_json(text):
     """Pull the first JSON object out of a model response; None if there isn't a valid one."""
+    text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
     text = re.sub(r"```(?:json)?", "", text).strip()
     match = re.search(r"\{.*\}", text, flags=re.DOTALL)
     if not match:
@@ -217,8 +271,7 @@ def complete(settings, system_prompt, user_message):
     elif provider == "gemini":
         text, model = _call_gemini_with_fallback(settings, model, system_prompt, user_message)
     elif provider == "ollama":
-        base = settings.get("ollama_url", "http://localhost:11434").rstrip("/") + "/v1"
-        text = _call_openai_compatible(base, None, model, system_prompt, user_message)
+        text = _call_ollama(settings, model, system_prompt, user_message)
     else:
         extra = {"X-Title": "Mail Bot"} if provider == "openrouter" else None
         text = _call_openai_compatible(

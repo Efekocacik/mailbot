@@ -37,7 +37,7 @@ DEFAULT_SETTINGS = {
     "imap_port": 993,
     "smtp_host": "smtp.gmail.com",
     "smtp_port": 587,
-    "llm_provider": "gemini",
+    "llm_provider": "ollama",
     "llm_model": "",
     "anthropic_api_key": "",
     "gemini_api_key": "",

@@ -36,7 +36,7 @@ const PROVIDER_HINTS = {
   gemini: 'Ücretsiz anahtar: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> — Google hesabınızla giriş yapıp "Create API key" deyin. Varsayılan model en güçlü ücretsiz model olan <strong>Gemini 3.8 Flash</strong>; günlük kota dolarsa bot otomatik olarak sıradaki ücretsiz modele geçer.<br><strong>Gizlilik:</strong> Google, ücretsiz katmanda gönderilen verileri ürünlerini geliştirmek için kullanabilir — yani gelen mesajlarınızın içeriği de. Hassas yazışmalarınız varsa ücretli katmanı, Claude\'u veya bilgisayarınızda çalışan Ollama\'yı tercih edin.',
   groq: 'Ücretsiz anahtar: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> — çok hızlı, dakikalık istek sınırı var.',
   openrouter: 'Ücretsiz anahtar: <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> — adı ":free" ile biten modeller ücretsizdir.',
-  ollama: 'Anahtar gerekmez. <a href="https://ollama.com/download" target="_blank" rel="noopener">ollama.com</a> adresinden kurup terminalde <code>ollama pull llama3.1</code> çalıştırın.',
+  ollama: '<strong>Tamamen yerel:</strong> mesajlar bilgisayarınızdan hiç çıkmaz, anahtar ve ücret yok. <a href="https://ollama.com/download" target="_blank" rel="noopener">ollama.com</a> adresinden kurup terminalde <code>ollama pull qwen3.5:4b</code> çalıştırın.',
   anthropic: 'Ücretli: <a href="https://console.anthropic.com/" target="_blank" rel="noopener">console.anthropic.com</a> üzerinden anahtar alınır, kullandıkça ödenir.',
 };
 
@@ -83,6 +83,31 @@ function updateProviderUI() {
   $("llm_model").placeholder = providers[p] ? providers[p].default_model : "";
   const models = (providers[p] && providers[p].models) || [];
   $("modelOptions").innerHTML = models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
+  if (p === "ollama") loadOllamaModels();
+}
+
+async function loadOllamaModels() {
+  const status = document.createElement("div");
+  status.className = "log-reason";
+  status.textContent = "Ollama kontrol ediliyor…";
+  $("providerHint").appendChild(status);
+  try {
+    const data = await (await fetch("/api/ollama/models")).json();
+    if ($("llm_provider").value !== "ollama") return;
+    if (!data.ok) {
+      status.className = "log-reason msg err";
+      status.textContent = data.message;
+      return;
+    }
+    $("modelOptions").innerHTML = data.models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
+    status.className = data.models.length ? "log-reason msg ok" : "log-reason warn";
+    status.textContent = data.models.length
+      ? `Ollama çalışıyor. Kurulu modeller: ${data.models.join(", ")}`
+      : "Ollama çalışıyor ama hiç model kurulu değil.";
+  } catch (e) {
+    status.className = "log-reason msg err";
+    status.textContent = "Ollama kontrol edilemedi: " + e.message;
+  }
 }
 
 $("llm_provider").addEventListener("change", () => {

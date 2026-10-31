@@ -6,7 +6,7 @@ from ebay import (
     refund_rule_problems, reject_refund,
 )
 from ebay import test_connection as ebay_test_connection
-from llm import PROVIDERS, complete, generate_reply, missing_config, parse_json
+from llm import PROVIDERS, complete, generate_reply, missing_config, ollama_models, parse_json
 from storage import PROVIDER_PRESETS, Storage
 
 app = Flask(__name__)
@@ -76,6 +76,14 @@ def logs():
 @app.route("/api/providers")
 def providers():
     return jsonify(PROVIDERS)
+
+
+@app.route("/api/ollama/models")
+def ollama_installed_models():
+    try:
+        return jsonify({"ok": True, "models": ollama_models(storage.get_settings())})
+    except Exception as e:
+        return jsonify({"ok": False, "models": [], "message": str(e)})
 
 
 SAMPLE_EMAIL = {
