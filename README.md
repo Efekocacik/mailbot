@@ -42,6 +42,15 @@ Modelleri harici diske koymak için `ollama serve` komutunu
 - Ürün bilgilerini (malzeme, bakım, ölçü) "Yapay zekaya ek talimat" alanına yazın; model bu
   bilgileri uydurmaz, bilmediğinde kontrol edip döneceğini söyler.
 
+## Vercel demosu
+
+Repo Vercel'e olduğu gibi bağlanabilir (Flask, `app.py` içindeki `app`). Vercel'de uygulama
+otomatik olarak **demo modunda** açılır (`VERCEL` ortam değişkeni; yerelde `MAILBOT_DEMO=1`):
+arayüz, yerel modelle aldığımız gerçek test sonuçları ve bir örnek iade onayı görünür; ayar
+kaydetme, botu başlatma, mesaj gönderme ve iade kapalıdır, böylece ziyaretçiler anahtar
+giremez. Asıl bot Vercel'de çalışamaz: sürekli çalışan bir döngüye ve yerel Ollama'ya ihtiyaç
+duyar, bu yüzden satıcının bilgisayarında çalıştırılır.
+
 ## Testler
 
 ```bash

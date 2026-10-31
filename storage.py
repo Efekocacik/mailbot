@@ -4,7 +4,10 @@ import threading
 import uuid
 from datetime import datetime
 
-DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
+# On Vercel (or with MAILBOT_DEMO=1) the app is a read-only showcase: only /tmp is writable there,
+# and visitors must never be able to store credentials.
+DEMO_MODE = bool(os.environ.get("VERCEL")) or os.environ.get("MAILBOT_DEMO") == "1"
+DATA_DIR = "/tmp/mailbot-demo" if DEMO_MODE else os.path.join(os.path.dirname(__file__), "data")
 SETTINGS_FILE = os.path.join(DATA_DIR, "settings.json")
 LOGS_FILE = os.path.join(DATA_DIR, "logs.json")
 SEEN_FILE = os.path.join(DATA_DIR, "seen_ids.json")

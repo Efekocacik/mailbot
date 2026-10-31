@@ -7,11 +7,29 @@ from ebay import (
 )
 from ebay import test_connection as ebay_test_connection
 from llm import PROVIDERS, complete, generate_reply, missing_config, ollama_models, parse_json
-from storage import PROVIDER_PRESETS, Storage
+from storage import DEMO_MODE, PROVIDER_PRESETS, Storage
+import demo
 
-app = Flask(__name__)
+# Vercel serves /static/* from public/static on its CDN; Flask serves the same folder locally.
+app = Flask(__name__, static_folder="public/static", static_url_path="/static")
 storage = Storage()
 bot = EmailBot(storage)
+if DEMO_MODE:
+    demo.seed(storage)
+
+
+@app.before_request
+def demo_guard():
+    """In the hosted demo nothing is saved, sent or refunded; the AI test shows our recorded local run."""
+    if not DEMO_MODE:
+        return None
+    if request.path == "/api/ollama/models":
+        return jsonify({"ok": True, "demo": True, "models": [], "message": demo.DEMO_MESSAGE})
+    if request.method != "POST":
+        return None
+    if request.path == "/api/test-llm":
+        return jsonify({"ok": True, **demo.TEST_RESULT})
+    return jsonify({"ok": False, "message": demo.DEMO_MESSAGE})
 
 
 @app.route("/")
@@ -47,7 +65,7 @@ def save_settings():
 
 @app.route("/api/status")
 def status():
-    return jsonify(bot.get_status())
+    return jsonify({**bot.get_status(), "demo": DEMO_MODE, "demo_message": demo.DEMO_MESSAGE if DEMO_MODE else ""})
 
 
 @app.route("/api/start", methods=["POST"])

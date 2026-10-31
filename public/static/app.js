@@ -42,6 +42,16 @@ const PROVIDER_HINTS = {
 
 let providers = {};
 let currentSource = "ebay";
+let isDemo = false;
+
+function showDemoBanner(message) {
+  if (document.getElementById("demoBanner")) return;
+  const banner = document.createElement("div");
+  banner.id = "demoBanner";
+  banner.className = "demo-banner";
+  banner.textContent = message;
+  document.querySelector(".container").prepend(banner);
+}
 
 function escapeHtml(str) {
   const div = document.createElement("div");
@@ -94,6 +104,11 @@ async function loadOllamaModels() {
   try {
     const data = await (await fetch("/api/ollama/models")).json();
     if ($("llm_provider").value !== "ollama") return;
+    if (data.demo) {
+      status.className = "log-reason";
+      status.textContent = "Demo: yerel model (qwen3.5:4b) satıcının bilgisayarında çalışır, bu sunucuda değil.";
+      return;
+    }
     if (!data.ok) {
       status.className = "log-reason msg err";
       status.textContent = data.message;
@@ -271,7 +286,7 @@ async function saveSettings() {
     body: JSON.stringify(payload),
   });
   const data = await res.json();
-  if (!data.ok) throw new Error("Kaydedilemedi");
+  if (!data.ok) throw new Error(data.message || "Kaydedilemedi");
   await loadSettings();
 }
 
@@ -290,7 +305,7 @@ $("ebayTestBtn").addEventListener("click", async () => {
   btn.disabled = true;
   flash($("ebayTestMsg"), "Kaydedilip test ediliyor…", undefined, 0);
   try {
-    await saveSettings();
+    if (!isDemo) await saveSettings();
     const data = await (await fetch("/api/ebay/test", { method: "POST" })).json();
     flash($("ebayTestMsg"), data.message, data.ok, 0);
   } catch (e) {
@@ -307,6 +322,10 @@ async function refreshStatus() {
   const text = $("statusText");
   const toggleBtn = $("toggleBtn");
 
+  if (s.demo) {
+    isDemo = true;
+    showDemoBanner(s.demo_message);
+  }
   if (s.last_error) {
     dot.className = "dot error";
     text.textContent = "Hata: " + s.last_error;
@@ -459,7 +478,7 @@ $("testLlmBtn").addEventListener("click", async () => {
   box.hidden = false;
   box.innerHTML = '<p class="empty">Ayarlar kaydediliyor ve yapay zeka örnek bir mesaja cevap yazıyor…</p>';
   try {
-    await saveSettings();
+    if (!isDemo) await saveSettings();
     const data = await (await fetch("/api/test-llm", { method: "POST" })).json();
     if (!data.ok) {
       box.innerHTML = `<h2>Test başarısız</h2><div class="log-reason msg err">${escapeHtml(data.message)}</div>`;
