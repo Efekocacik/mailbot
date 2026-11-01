@@ -123,7 +123,7 @@ def ollama_models(settings):
     return [m.get("name", "") for m in data.get("models") or [] if m.get("name")]
 
 
-def _call_ollama(settings, model, system_prompt, user_message):
+def _call_ollama(settings, model, system_prompt, user_message, images=None):
     # Native API: "format: json" keeps small models on valid JSON, and "think: false" skips the
     # long reasoning pass that thinking models (qwen3.5, gemma4...) otherwise run first.
     payload = {
@@ -134,7 +134,7 @@ def _call_ollama(settings, model, system_prompt, user_message):
         "options": {"temperature": 0.3},
         "messages": [
             {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_message},
+            {"role": "user", "content": user_message, **({"images": images} if images else {})},
         ],
     }
     url = _ollama_base(settings) + "/api/chat"
@@ -258,6 +258,16 @@ def generate_reply(settings, sender, subject, body):
     decision = _parse_decision(text)
     decision["model"] = model
     return decision
+
+
+def look_at_image(settings, system_prompt, user_message, image_b64):
+    """Ask a local vision model about one photo. Buyer photos always stay on this computer, whatever the
+    reply provider is. Returns (response_text, model_used)."""
+    model = (settings.get("evidence_model") or "").strip()
+    if not model and settings.get("llm_provider") == "ollama":
+        model = (settings.get("llm_model") or "").strip()
+    model = model or PROVIDERS["ollama"]["default_model"]
+    return _call_ollama(settings, model, system_prompt, user_message, images=[image_b64]), model
 
 
 def complete(settings, system_prompt, user_message):

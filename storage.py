@@ -2,7 +2,7 @@ import json
 import os
 import threading
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 
 # On Vercel (or with MAILBOT_DEMO=1) the app is a read-only showcase: only /tmp is writable there,
 # and visitors must never be able to store credentials.
@@ -71,7 +71,11 @@ DEFAULT_SETTINGS = {
     ],
     "refund_message": DEFAULT_REFUND_MESSAGE,
     "auto_refund": False,
-    "refund_max_amount": 30,
+    # Orders above this amount are refunded automatically only with evidence (e.g. a checked photo).
+    "refund_evidence_threshold": 20,
+    # Automatic refunds in the last 30 days may not exceed this share of the last 30 days' sales.
+    "refund_volume_percent": 3,
+    "evidence_model": "",
     "refund_min_days_after_shipping": 10,
     "refund_daily_limit": 3,
 }
@@ -206,6 +210,18 @@ class Storage:
                 if r.get("auto") and r.get("status") == "refunded"
                 and (r.get("updated") or r["created"]).startswith(today)
             )
+
+    def auto_refunded_amount_since(self, days):
+        since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+        total = 0.0
+        with self._lock:
+            for r in self._read(REFUNDS_FILE, []):
+                if r.get("auto") and r.get("status") == "refunded" and (r.get("updated") or r["created"]) >= since:
+                    try:
+                        total += float(r.get("amount") or 0)
+                    except (TypeError, ValueError):
+                        pass
+        return total
 
     def order_has_refund_entry(self, order_id):
         """True if this order already has a pending or completed refund, so we never double-refund."""

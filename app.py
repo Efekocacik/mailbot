@@ -2,7 +2,7 @@ from flask import Flask, jsonify, render_template, request
 
 from bot import EmailBot
 from ebay import (
-    REFUND_REASONS, EbayProcessor, approve_refund, build_prompts, missing_ebay_config,
+    REFUND_REASONS, EbayProcessor, approve_refund, build_prompts, gather_evidence, missing_ebay_config,
     refund_rule_problems, reject_refund,
 )
 from ebay import test_connection as ebay_test_connection
@@ -53,7 +53,8 @@ def save_settings():
             {"name": str(t.get("name", "")).strip(), "when": str(t.get("when", "")), "text": str(t.get("text", ""))}
             for t in data["templates"] or [] if isinstance(t, dict) and str(t.get("name", "")).strip()
         ]
-    for field in ("refund_max_amount", "refund_min_days_after_shipping", "refund_daily_limit"):
+    for field in ("refund_evidence_threshold", "refund_volume_percent", "refund_min_days_after_shipping",
+                  "refund_daily_limit"):
         if field in data:
             try:
                 data[field] = max(0, float(data[field]))
@@ -131,6 +132,7 @@ SAMPLE_EBAY_ORDER = {
     "days_since_shipped": 14,
     "already_refunded": False,
 }
+SAMPLE_SALES_30D = 1500.0
 
 
 def _test_ebay_llm(settings):
@@ -145,7 +147,8 @@ def _test_ebay_llm(settings):
     refund_note = "Yapay zeka iade önermedi."
     if refund.get("recommend"):
         reason = refund.get("reason") if refund.get("reason") in REFUND_REASONS else "OTHER_ADJUSTMENT"
-        problems = refund_rule_problems(settings, storage, SAMPLE_EBAY_ORDER, reason)
+        evidence = gather_evidence(settings, SAMPLE_EBAY_ORDER, reason, history, SAMPLE_EBAY_BUYER)
+        problems = refund_rule_problems(settings, storage, SAMPLE_EBAY_ORDER, reason, evidence, SAMPLE_SALES_30D)
         if settings.get("auto_refund") and not problems:
             refund_note = f"İade önerildi ({reason}); kurallara uyuyor, otomatik iade yapılırdı."
         else:

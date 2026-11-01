@@ -208,7 +208,9 @@ async function loadSettings() {
   $("ebay_instructions").value = s.ebay_instructions || "";
   renderTemplates(s.templates);
   $("auto_refund").checked = !!s.auto_refund;
-  $("refund_max_amount").value = s.refund_max_amount ?? 30;
+  $("refund_evidence_threshold").value = s.refund_evidence_threshold ?? 20;
+  $("refund_volume_percent").value = s.refund_volume_percent ?? 3;
+  $("evidence_model").value = s.evidence_model || "";
   $("refund_min_days_after_shipping").value = s.refund_min_days_after_shipping ?? 10;
   $("refund_daily_limit").value = s.refund_daily_limit ?? 3;
   $("refund_message").value = s.refund_message || "";
@@ -255,7 +257,9 @@ async function saveSettings() {
     ebay_instructions: $("ebay_instructions").value,
     templates: collectTemplates(),
     auto_refund: $("auto_refund").checked,
-    refund_max_amount: $("refund_max_amount").value,
+    refund_evidence_threshold: $("refund_evidence_threshold").value,
+    refund_volume_percent: $("refund_volume_percent").value,
+    evidence_model: $("evidence_model").value.trim(),
     refund_min_days_after_shipping: $("refund_min_days_after_shipping").value,
     refund_daily_limit: $("refund_daily_limit").value,
     refund_message: $("refund_message").value,
@@ -400,6 +404,23 @@ function money(amount, currency) {
   return symbols[currency] ? symbols[currency] + value.toFixed(2) : `${value.toFixed(2)} ${currency}`;
 }
 
+const EVIDENCE_LABELS = {
+  verified: "Kanıtlandı",
+  rejected: "Alıcı aleyhine",
+  unverified: "Doğrulanamadı",
+  missing: "Kanıt yok",
+};
+const RESPONSIBILITY_LABELS = { shipping: "kargo", product: "ürün", buyer: "alıcı", unclear: "belirsiz" };
+
+function evidenceBlock(ev) {
+  if (!ev) return "";
+  const photos = (ev.photos || []).map((p) => `<li>${escapeHtml(p.name)}: ${
+    p.error ? escapeHtml(p.error) : `${escapeHtml(p.description)} (sorumlu: ${escapeHtml(RESPONSIBILITY_LABELS[p.responsibility] || p.responsibility)})`
+  }</li>`).join("");
+  return `<div class="log-reason ${ev.status === "verified" ? "" : "warn"}">Kanıt — ${escapeHtml(EVIDENCE_LABELS[ev.status] || ev.status)}: ${escapeHtml(ev.summary || "")}</div>
+    ${photos ? `<ul class="log-reason">${photos}</ul>` : ""}`;
+}
+
 function refundCard(r, actions) {
   const problems = (r.problems || []).length
     ? `<div class="log-reason warn">Otomatik yapılmama sebebi: ${escapeHtml(r.problems.join("; "))}</div>`
@@ -412,6 +433,7 @@ function refundCard(r, actions) {
       </div>
       <div class="log-subject">${escapeHtml(r.item_title)} · Sipariş ${escapeHtml(r.order_id)}</div>
       <div class="log-reason">Sebep: ${escapeHtml(REFUND_REASON_LABELS[r.reason] || r.reason)}${r.explanation ? " — " + escapeHtml(r.explanation) : ""}</div>
+      ${evidenceBlock(r.evidence)}
       ${problems}
       ${r.error ? `<div class="log-reason msg err">${escapeHtml(r.error)}</div>` : ""}
       ${actions ? `
