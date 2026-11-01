@@ -49,6 +49,8 @@ STATE = {
         order("O-5", "notrack_uk", "555", "5.00", 5, "Nina Track"),
         order("O-6", "crushed_uk", "666", "60.00", 6, "Chris Rush"),
         order("O-7", "clumsy_uk", "777", "40.00", 30, "Clara Lumsy"),
+        order("O-8", "tom_uk", "888", "6.00", 15, "Tom Baker"),
+        order("O-9", "quiet_uk", "999", "30.00", 15, "Quinn Quiet"),  # keeps the shop's median order at £12.99
     ],
 }
 
@@ -160,7 +162,7 @@ def main():
     st.update_settings({
         "source": "ebay", "ebay_client_id": "id", "ebay_client_secret": "sec", "ebay_refresh_token": "rt",
         "ebay_username": "my_shop", "dry_run": False, "auto_refund": False,
-        "refund_evidence_threshold": 20, "refund_volume_percent": 100,
+        "refund_volume_percent": 100,
         "refund_min_days_after_shipping": 10, "refund_daily_limit": 3,
     })
 
@@ -208,9 +210,9 @@ def main():
     assert not any(r[0] in ("O-3", "O-4", "O-7") for r in STATE["refunds"])
     by_order = {r["order_id"]: r for r in st.get_refunds()}
     assert by_order["O-3"]["status"] == "pending" and by_order["O-3"]["evidence"]["status"] == "missing"
-    assert any("kanıt gerekli" in p for p in by_order["O-3"]["problems"])
+    assert any("Kanıt gerekli, çünkü sipariş" in p for p in by_order["O-3"]["problems"])
     assert by_order["O-4"]["status"] == "pending" and any("2 gün" in p for p in by_order["O-4"]["problems"])
-    print("OK  under £20 the buyer's word is enough; £95 without photos waits; injection cannot force one")
+    print("OK  an ordinary order is refunded on the buyer's word; £95 without photos waits; injection cannot force one")
 
     assert by_order["O-6"]["status"] == "refunded" and by_order["O-6"]["auto"]
     assert by_order["O-6"]["evidence"]["status"] == "verified" and "£60.00" in sent["c11"]
@@ -219,21 +221,30 @@ def main():
     print("OK  £60 with a photo of shipping damage is refunded; damage from use goes to the seller")
 
     STATE["convs"].clear()
+    conv("c13", "tom_uk", "888", "It never came, still nothing")
+    run()
+    tom = next(r for r in st.get_refunds() if r["order_id"] == "O-8")
+    assert tom["status"] == "pending" and any("başka iade talebi" in p for p in tom["problems"]), tom["problems"]
+    print("OK  a buyer's second claim in 90 days needs evidence, even on a small order")
+
+    STATE["convs"].clear()
     conv("c9", "emma_uk", "111", "It never came, still waiting")
     run()
     assert len([r for r in STATE["refunds"] if r[0] == "O-1"]) == 1
     print("OK  never refunds the same order twice")
 
-    small = {"payment_status": "PAID", "total": "5", "currency": "GBP", "days_since_shipped": 30}
+    small = {"payment_status": "PAID", "total": "5", "currency": "GBP", "days_since_shipped": 30,
+             "buyer_username": "new_buyer", "order_id": "O-X"}
+    shop = lambda sales: {"sales_30d": sales, "typical_order": 12.99}  # noqa: E731
     st.update_settings({"refund_daily_limit": 1})
-    problems = ebay.refund_rule_problems(st.get_settings(), st, small, "ITEM_NOT_RECEIVED", None, 1000)
+    problems = ebay.refund_rule_problems(st.get_settings(), st, small, "ITEM_NOT_RECEIVED", None, shop(1000))
     assert problems == ["Günlük otomatik iade sınırı doldu"], problems
     print("OK  daily auto-refund limit")
 
     st.update_settings({"refund_daily_limit": 5, "refund_volume_percent": 3})
-    problems = ebay.refund_rule_problems(st.get_settings(), st, small, "ITEM_NOT_RECEIVED", None, 2000)
+    problems = ebay.refund_rule_problems(st.get_settings(), st, small, "ITEM_NOT_RECEIVED", None, shop(2000))
     assert len(problems) == 1 and "bütçesi" in problems[0], problems  # £72.99 used + £5 > 3% of £2000
-    assert ebay.refund_rule_problems(st.get_settings(), st, small, "ITEM_NOT_RECEIVED", None, 5000) == []
+    assert ebay.refund_rule_problems(st.get_settings(), st, small, "ITEM_NOT_RECEIVED", None, shop(5000)) == []
     print("OK  automatic refunds stay within a share of the last 30 days' sales")
 
     for url in ("http://i.example/a.jpg", "https://127.0.0.1/a.jpg", "https://localhost/a.jpg"):

@@ -96,11 +96,12 @@
         <h2>İadeler</h2>
         <p class="hint">Yapay zeka yalnızca iade <em>önerir</em>. Karar aşağıdaki kurallarla verilir; alıcının mesajı bu
           kuralları değiştiremez. Varsayılan olarak her iade <strong>İadeler</strong> sekmesinde sizin onayınızı bekler.</p>
-        <p class="hint"><strong>Kanıt:</strong> Belirlediğiniz tutarın üstündeki siparişler yalnızca kusurun kargodan veya
-          üründen kaynaklandığı kanıtlanırsa otomatik iade edilir. Alıcının gönderdiği fotoğraflar bilgisayarınızdaki
-          görüntü modeline (Ollama) gösterilir; fotoğraflar buluta gitmez. Hasar kullanım sonrası oluşmuş görünüyorsa iade
-          hiçbir tutarda otomatik yapılmaz. "Ulaşmadı" iadelerinde teslimat durumu eBay'den okunamadığı için bu tutarın
-          üstü her zaman onayınıza düşer.</p>
+        <p class="hint"><strong>İyi niyet ve kanıt:</strong> Sabit bir tutar yok. Mağazanızın sıradan bir siparişi (son 90
+          günün ortanca sipariş tutarına kadar) ve son 90 günde başka iade istememiş bir alıcı için alıcının sözü yeterlidir.
+          Daha büyük siparişlerde ve tekrarlayan taleplerde kusurun kargodan veya üründen kaynaklandığı kanıtlanmalıdır:
+          alıcının fotoğrafları bilgisayarınızdaki görüntü modeline (Ollama) gösterilir, fotoğraflar buluta gitmez. Fotoğraf
+          yoksa bot alıcıdan nazikçe fotoğraf ister. Hasar kullanım sonrası oluşmuş görünüyorsa iade hiçbir tutarda otomatik
+          yapılmaz.</p>
         <div class="row">
           <label class="switch-label full">
             <span>Kurallara uyan iadeleri otomatik yap</span>
@@ -111,9 +112,6 @@
           </label>
         </div>
         <div class="row">
-          <label>Bu tutarın üstünde kanıt iste (£)
-            <input type="number" id="refund_evidence_threshold" min="0" step="1">
-          </label>
           <label>Otomatik iade bütçesi (son 30 gün satışların %'si)
             <input type="number" id="refund_volume_percent" min="0" step="0.5">
           </label>

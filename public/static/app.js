@@ -208,7 +208,6 @@ async function loadSettings() {
   $("ebay_instructions").value = s.ebay_instructions || "";
   renderTemplates(s.templates);
   $("auto_refund").checked = !!s.auto_refund;
-  $("refund_evidence_threshold").value = s.refund_evidence_threshold ?? 20;
   $("refund_volume_percent").value = s.refund_volume_percent ?? 3;
   $("evidence_model").value = s.evidence_model || "";
   $("refund_min_days_after_shipping").value = s.refund_min_days_after_shipping ?? 10;
@@ -257,7 +256,6 @@ async function saveSettings() {
     ebay_instructions: $("ebay_instructions").value,
     templates: collectTemplates(),
     auto_refund: $("auto_refund").checked,
-    refund_evidence_threshold: $("refund_evidence_threshold").value,
     refund_volume_percent: $("refund_volume_percent").value,
     evidence_model: $("evidence_model").value.trim(),
     refund_min_days_after_shipping: $("refund_min_days_after_shipping").value,

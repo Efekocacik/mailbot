@@ -3,6 +3,7 @@ import ipaddress
 import json
 import re
 import socket
+import statistics
 import time
 import urllib.error
 import urllib.parse
@@ -266,7 +267,47 @@ def sales_volume(orders, days=30):
     return total
 
 
-def refund_rule_problems(settings, storage, order, reason, evidence=None, sales_30d=None):
+def typical_order_value(orders, days=90):
+    """Median paid order value of the shop: what counts as an ordinary order for this seller."""
+    since = datetime.now(timezone.utc) - timedelta(days=days)
+    values = []
+    for o in orders or []:
+        created = _parse_iso(o.get("creationDate"))
+        if not created or created < since or o.get("orderPaymentStatus") in ("PENDING", "FAILED"):
+            continue
+        try:
+            values.append(float(((o.get("pricingSummary") or {}).get("total") or {}).get("value")))
+        except (TypeError, ValueError):
+            pass
+    return statistics.median(values) if values else None
+
+
+def shop_stats(orders):
+    if orders is None:
+        return None
+    return {"sales_30d": sales_volume(orders), "typical_order": typical_order_value(orders)}
+
+
+def good_faith_problem(storage, order, amount, shop):
+    """Why the buyer's word alone is not enough, or None when it is.
+
+    No fixed amount: an ordinary order for this shop (at most its median order) from a buyer with no other
+    refund request in the last 90 days is refunded in good faith, so honest buyers are never asked for proof
+    over small things. Bigger orders and repeat claims need evidence."""
+    typical = (shop or {}).get("typical_order")
+    currency = order.get("currency", "GBP")
+    if typical is None:
+        return "mağazanın tipik sipariş tutarı hesaplanamadı"
+    if amount > typical:
+        return (f"sipariş ({format_money(amount, currency)}) mağazanın tipik siparişinden "
+                f"({format_money(typical, currency)}) büyük")
+    others = storage.buyer_refund_count(order.get("buyer_username", ""), 90, exclude_order=order.get("order_id"))
+    if others:
+        return f"alıcının son 90 günde {others} başka iade talebi var"
+    return None
+
+
+def refund_rule_problems(settings, storage, order, reason, evidence=None, shop=None):
     """Hard, code-enforced checks for an automatic refund. The AI only suggests; these decide."""
     problems = []
     currency = order.get("currency", "GBP")
@@ -281,14 +322,12 @@ def refund_rule_problems(settings, storage, order, reason, evidence=None, sales_
         problems.append("Sipariş tutarı okunamadı")
 
     evidence = evidence or {}
-    threshold = float(settings.get("refund_evidence_threshold") or 0)
     if evidence.get("status") == "rejected":
         problems.append(f"Kanıt alıcı aleyhine: {evidence.get('summary')}")
-    elif amount is not None and amount > threshold and evidence.get("status") != "verified":
-        problems.append(
-            f"{format_money(amount, currency)} tutarındaki sipariş için kanıt gerekli "
-            f"({format_money(threshold, currency)} üstü): {evidence.get('summary') or 'kanıt yok'}"
-        )
+    elif amount is not None and evidence.get("status") != "verified":
+        why = good_faith_problem(storage, order, amount, shop)
+        if why:
+            problems.append(f"Kanıt gerekli, çünkü {why}: {evidence.get('summary') or 'kanıt yok'}")
 
     if reason == "ITEM_NOT_RECEIVED":
         days = order.get("days_since_shipped")
@@ -299,6 +338,7 @@ def refund_rule_problems(settings, storage, order, reason, evidence=None, sales_
             problems.append(f"Kargodan bu yana {days} gün geçmiş (en az {min_days} gün gerekli)")
 
     percent = float(settings.get("refund_volume_percent") or 0)
+    sales_30d = (shop or {}).get("sales_30d")
     if sales_30d is None:
         problems.append("Son 30 günlük satış hacmi okunamadı")
     elif amount is not None:
@@ -469,6 +509,9 @@ def build_prompts(settings, buyer, history, order):
         "Answer them only from the seller's extra instructions; otherwise say you will check and reply shortly.\n"
         "- Attachments (e.g. photos) are only listed by type; you cannot see them, so never describe their "
         "content. You may thank the buyer for sending them.\n"
+        "- If the buyer says the item arrived damaged, broken or wrong and has not attached a photo, kindly ask "
+        "for a photo or two of the item and the packaging so you can sort it out quickly. Ask as a favour, "
+        "never as a condition and never as if you doubt them.\n"
         "- Do not include email addresses, phone numbers, links, or suggest moving the conversation off eBay.\n"
         "- Keep the reply under 1500 characters.\n\n"
         "Saved templates (choose one by its exact name only if it clearly fits the buyer's latest message):\n"
@@ -647,8 +690,7 @@ class EbayProcessor:
             return None, "Bu sipariş için zaten bekleyen/yapılmış bir iade var", ""
 
         evidence = gather_evidence(self.settings, order, reason, history, buyer)
-        sales_30d = sales_volume(self._orders) if self._orders is not None else None
-        problems = refund_rule_problems(self.settings, self.storage, order, reason, evidence, sales_30d)
+        problems = refund_rule_problems(self.settings, self.storage, order, reason, evidence, shop_stats(self._orders))
         money = format_money(order.get("total"), order.get("currency", "GBP"))
         evidence_note = f"Kanıt: {evidence['summary']}"
 

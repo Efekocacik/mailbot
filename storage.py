@@ -71,8 +71,6 @@ DEFAULT_SETTINGS = {
     ],
     "refund_message": DEFAULT_REFUND_MESSAGE,
     "auto_refund": False,
-    # Orders above this amount are refunded automatically only with evidence (e.g. a checked photo).
-    "refund_evidence_threshold": 20,
     # Automatic refunds in the last 30 days may not exceed this share of the last 30 days' sales.
     "refund_volume_percent": 3,
     "evidence_model": "",
@@ -222,6 +220,16 @@ class Storage:
                     except (TypeError, ValueError):
                         pass
         return total
+
+    def buyer_refund_count(self, buyer, days, exclude_order=None):
+        """Refund requests (pending or paid) from this buyer on other orders in the last `days` days."""
+        since = (datetime.now() - timedelta(days=days)).isoformat(timespec="seconds")
+        with self._lock:
+            return sum(
+                1 for r in self._read(REFUNDS_FILE, [])
+                if (r.get("buyer") or "").lower() == (buyer or "").lower() and r.get("order_id") != exclude_order
+                and r.get("status") in ("pending", "refunded") and r["created"] >= since
+            )
 
     def order_has_refund_entry(self, order_id):
         """True if this order already has a pending or completed refund, so we never double-refund."""
