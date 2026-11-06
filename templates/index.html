@@ -4,11 +4,105 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mail Bot</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <!-- Tailwind is served from this project, so the dashboard also works with no internet. -->
+  <script src="/static/tailwind.js"></script>
+  <style type="text/tailwindcss">
+    @layer components {
+      body { @apply m-0 bg-slate-100 text-slate-900 font-sans; padding-bottom: 96px; }
+      .topbar { @apply sticky top-0 z-10 flex flex-wrap items-center gap-3 justify-between px-6 py-3 bg-white border-b border-slate-200; }
+      .brand { @apply text-lg font-bold; }
+      .status-pill { @apply flex items-center gap-2 text-sm text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full; }
+      .dot { @apply inline-block w-2 h-2 rounded-full bg-slate-400; }
+      .dot.on { @apply bg-green-600; }
+      .dot.error { @apply bg-red-600; }
+      .channel-btn { @apply px-3 py-2 rounded-lg text-sm font-semibold text-slate-500 flex items-center gap-2 cursor-pointer; }
+      .channel-btn.active { @apply bg-indigo-600 text-white; }
+      .mode-chip { @apply text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-slate-200 text-slate-600; }
+      .mode-chip.live { @apply bg-green-100 text-green-700; }
+      .channel-btn.active .mode-chip { @apply bg-white/20 text-white; }
+      .container { @apply mx-auto px-4 py-5; max-width: 1152px; }
+      .tabs { @apply flex gap-1 mb-4 bg-white p-1 rounded-xl border border-slate-200; }
+      .tab-btn { @apply flex-1 p-2.5 rounded-lg text-sm font-semibold text-slate-500 cursor-pointer; }
+      .tab-btn.active { @apply bg-indigo-600 text-white; }
+      .tab-panel { display: none; }
+      .tab-panel.active { display: block; }
+      .narrow { @apply mx-auto; max-width: 768px; }
+      .card { @apply bg-white border border-slate-200 rounded-xl px-5 py-4 mb-4; }
+      .card h2 { @apply mb-3 text-sm font-semibold text-slate-500 uppercase tracking-wide; }
+      .row { @apply flex flex-wrap gap-3.5 mb-3; }
+      .row label { @apply flex-1 flex flex-col gap-1.5 text-sm text-slate-500; min-width: 200px; }
+      .row label.full { flex-basis: 100%; }
+      input[type="text"], input[type="email"], input[type="password"], input[type="number"], select, textarea {
+        @apply text-sm px-3 py-2.5 border border-slate-200 rounded-lg bg-slate-50 text-slate-900 w-full;
+      }
+      input:focus, select:focus, textarea:focus { @apply outline-none border-indigo-600; }
+      .hint { @apply text-sm text-slate-500 leading-relaxed mt-1; }
+      .hint a, .help-list a { @apply text-indigo-600; }
+      .switch-label { @apply items-center justify-between gap-2.5; flex-direction: row !important; }
+      .row label.switch { @apply relative inline-block; flex: 0 0 42px; min-width: 0; width: 42px; height: 24px; }
+      .switch input { @apply opacity-0 w-0 h-0; }
+      .slider { @apply absolute inset-0 cursor-pointer bg-slate-300 rounded-full transition; }
+      .slider:before { content: ""; @apply absolute bg-white rounded-full transition; height: 18px; width: 18px; left: 3px; bottom: 3px; }
+      .switch input:checked + .slider { @apply bg-indigo-600; }
+      .switch input:checked + .slider:before { transform: translateX(18px); }
+      .actions { @apply flex flex-wrap items-center gap-3 mb-4; }
+      .actions.tight { @apply mt-2 mb-1; }
+      .btn { @apply border border-slate-200 bg-white text-slate-900 px-4 py-2.5 rounded-lg text-sm font-semibold cursor-pointer hover:bg-slate-100 disabled:opacity-60 disabled:cursor-not-allowed; }
+      .btn.primary { @apply bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700; }
+      .btn.armed { @apply bg-red-600 border-red-600 text-white hover:bg-red-700; }
+      .btn.small { @apply px-3 py-1.5 text-sm; }
+      .btn.large { @apply px-7 py-3.5; }
+      .btn.stop { @apply bg-red-600 border-red-600; }
+      .btn.danger { @apply text-red-600; }
+      .row .btn.small { @apply self-end; }
+      .msg { @apply text-sm text-slate-500; }
+      .msg.ok { @apply text-green-600; }
+      .msg.err { @apply text-red-600; }
+      .help-list { @apply pl-5 leading-loose text-sm list-decimal; }
+      .logs-header { @apply flex items-center justify-between mb-3.5; }
+      .logs-header h2 { @apply m-0; }
+      .logs-list { @apply flex flex-col gap-2.5; }
+      .log-item { @apply border border-slate-200 rounded-lg px-3.5 py-3; }
+      .log-top { @apply flex justify-between items-center mb-1.5 gap-2; }
+      .log-from { @apply font-semibold text-sm; }
+      .log-time { @apply text-xs text-slate-500; }
+      .log-subject { @apply text-sm text-slate-500 mb-1.5; }
+      .badge { @apply text-[11px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide whitespace-nowrap; }
+      .badge.sent { @apply bg-green-100 text-green-700; }
+      .badge.skipped { @apply bg-slate-200 text-slate-600; }
+      .badge.dry_run, .badge.simulated { @apply bg-amber-100 text-amber-700; }
+      .badge.sample { @apply bg-indigo-100 text-indigo-700; }
+      .badge.error { @apply bg-red-100 text-red-700; }
+      .log-reply { @apply bg-slate-100 rounded-lg px-3 py-2.5 text-sm whitespace-pre-wrap mt-1.5; }
+      .log-reason { @apply text-xs text-slate-500 mt-1; }
+      .log-reason.warn { @apply text-amber-700; }
+      .log-quote { @apply text-sm italic my-1; }
+      .empty { @apply text-slate-500 text-sm text-center py-5; }
+      .demo-banner, .notice { @apply bg-amber-50 text-amber-900 border border-amber-200 rounded-xl px-4 py-3 text-sm leading-normal mb-4; }
+      .segmented { @apply flex gap-1 bg-slate-100 p-1 rounded-lg; }
+      .segmented button { @apply flex-1 p-2.5 rounded-lg text-sm font-semibold text-slate-500 cursor-pointer; }
+      .segmented button.active { @apply bg-white text-indigo-600 shadow-sm; }
+      .count { @apply inline-block px-1.5 ml-1 rounded-lg bg-red-600 text-white text-[11px] leading-[18px]; min-width: 18px; }
+      .chip { @apply inline-block text-[10px] font-bold px-1.5 py-px rounded-md bg-indigo-100 text-indigo-600 align-middle; }
+      .template-item { @apply border border-slate-200 rounded-lg px-3.5 pt-3 pb-0.5 mb-3; }
+      details.hint summary { @apply cursor-pointer text-indigo-600 font-semibold; }
+      code { @apply font-mono text-xs bg-slate-100 px-1 py-px rounded; }
+      .placeholders code { @apply inline-block m-0.5; }
+      .bottombar { @apply fixed bottom-0 inset-x-0 z-10 flex flex-wrap items-center justify-center gap-3.5 bg-white border-t border-slate-200 px-4 py-3; }
+      .inbox-item { @apply block w-full text-left border border-slate-200 rounded-lg px-3 py-2.5 cursor-pointer hover:bg-slate-50; }
+      .inbox-item.active { @apply border-indigo-600 bg-indigo-50; }
+      .rule-box { @apply border rounded-lg px-3 py-2 text-xs; }
+      .rule-box.pass { @apply border-green-200 bg-green-50 text-green-800; }
+      .rule-box.skip { @apply border-slate-200 bg-slate-50 text-slate-500; }
+      .rule-box.fail { @apply border-red-300 bg-red-50 text-red-800; }
+    }
+    [hidden] { display: none !important; }
+  </style>
 </head>
 <body>
   <header class="topbar">
     <div class="brand">📬 Mail Bot</div>
+    <nav class="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-xl" id="channelPicker"></nav>
     <div class="status-pill" id="statusPill">
       <span class="dot" id="statusDot"></span>
       <span id="statusText">Durum kontrol ediliyor…</span>
@@ -17,70 +111,172 @@
 
   <main class="container">
     <nav class="tabs">
-      <button class="tab-btn active" data-tab="settings">Ayarlar</button>
+      <button class="tab-btn active" data-tab="inbox">Gelen Kutusu</button>
+      <button class="tab-btn" data-tab="settings">Ayarlar</button>
       <button class="tab-btn" data-tab="logs">Kayıtlar</button>
-      <button class="tab-btn" data-tab="refunds" data-source="ebay">İadeler <span class="count" id="pendingCount" hidden></span></button>
+      <button class="tab-btn" data-tab="refunds" id="refundsTab">İadeler <span class="count" id="pendingCount" hidden></span></button>
     </nav>
 
-    <section id="tab-settings" class="tab-panel active">
-      <div class="card">
-        <h2>Mesaj kaynağı</h2>
-        <div class="segmented" id="sourcePicker">
-          <button type="button" data-value="ebay">eBay mesajları</button>
-          <button type="button" data-value="gmail">E-posta (Gmail vb.)</button>
-        </div>
-        <p class="hint" id="sourceHint"></p>
+    <section id="tab-inbox" class="tab-panel active">
+      <div class="notice" id="channelNotice" hidden>
+        <span id="channelNoticeText"></span>
+        <button class="btn small ml-2" id="openSetup" type="button">Kurulumu aç</button>
       </div>
 
-      <!-- ---------- eBay ---------- -->
-      <div class="card" data-source="ebay">
-        <h2>eBay bağlantısı</h2>
+      <div class="card" id="mailToolbar" data-channel="cankaya" hidden>
+        <div class="flex flex-wrap items-center gap-3">
+          <input type="text" id="mailSearch" class="flex-1" style="min-width:200px" placeholder="Gönderen, konu veya metin ara">
+          <div class="segmented" id="mailFilters">
+            <button type="button" data-value="" class="active">Tümü</button>
+            <button type="button" data-value="decision">Kararınız gerekli</button>
+            <button type="button" data-value="course">Ders</button>
+            <button type="button" data-value="other">Diğer</button>
+          </div>
+          <button class="btn primary" id="composeBtn" type="button">Yeni E-posta</button>
+        </div>
+      </div>
+
+      <div class="card" id="composeCard" hidden>
+        <div class="logs-header">
+          <h2>Yeni e-posta</h2>
+          <button class="btn small" id="composeClose" type="button">Kapat</button>
+        </div>
         <div class="row">
+          <label>Kime <input type="email" id="composeTo" placeholder="ad.soyad@cankaya.edu.tr"></label>
+          <label>Konu <input type="text" id="composeSubject"></label>
+        </div>
+        <div class="row">
+          <label class="full">Ne yazmak istiyorsunuz?
+            <textarea id="composeInstruction" rows="2" placeholder="Örn: CENG 407 öğrencilerine Salı dersinin iptal olduğunu duyur."></textarea>
+          </label>
+        </div>
+        <div class="actions tight"><button class="btn" id="composeDraft" type="button">Asistan Yazsın</button></div>
+        <div class="row mt-3"><label class="full">Metin
+          <textarea id="composeText" rows="8"></textarea>
+        </label></div>
+        <div class="log-reason" id="composeNote"></div>
+        <div class="actions tight">
+          <button class="btn primary" id="composeSend" type="button">İki Tıklamayla Onayla ve Gönder</button>
+          <span class="msg" id="composeMsg"></span>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
+        <div class="card lg:col-span-2">
+          <div class="logs-header">
+            <h2 id="inboxTitle">Gelen mesajlar</h2>
+            <button class="btn small" id="refreshInbox">Yenile</button>
+          </div>
+          <div class="logs-list" id="inboxList"></div>
+        </div>
+
+        <div class="card lg:col-span-3">
+          <p class="empty" id="detailEmpty">Soldan bir mesaj seçin.</p>
+          <div id="detail" hidden>
+            <div class="log-top">
+              <span class="log-from" id="dSender"></span>
+              <span class="log-time" id="dTime"></span>
+            </div>
+            <div class="log-subject" id="dSubject"></div>
+            <div class="log-reply" id="dBody"></div>
+            <div class="log-reason" id="dContext"></div>
+
+            <div id="mailAssist" data-channel="cankaya" hidden>
+              <div class="actions tight">
+                <button class="btn small" id="summaryBtn" type="button">Özetle</button>
+                <span class="msg" id="dSummary"></span>
+              </div>
+            </div>
+
+            <h2 class="mt-4" id="rulesTitle">Kural motoru</h2>
+            <div class="grid grid-cols-2 gap-2" id="dRules"></div>
+            <div class="log-reason warn" id="dViolations"></div>
+
+            <div id="replyArea">
+              <h2 class="mt-4">Önizleme ve düzenleme</h2>
+              <div class="row" id="mailOptions" data-channel="cankaya" hidden>
+                <label>Taslak nasıl hazırlansın?
+                  <div class="segmented" id="ckMode">
+                    <button type="button" data-value="template" class="active">Hoca Şablon Seçimi</button>
+                    <button type="button" data-value="auto">Otonom Yerel LLM Kararı</button>
+                  </div>
+                </label>
+                <label id="ckTemplateWrap">Şablon <select id="ckTemplate"></select></label>
+                <label id="ckToneWrap" hidden>Üslup
+                  <select id="ckTone">
+                    <option value="formal">Resmî</option>
+                    <option value="short">Çok kısa</option>
+                    <option value="warm">Sıcak</option>
+                  </select>
+                </label>
+                <label id="ckLanguageWrap" hidden>Dil
+                  <select id="ckLanguage">
+                    <option value="tr">Türkçe</option>
+                    <option value="en">İngilizce</option>
+                  </select>
+                </label>
+              </div>
+              <textarea id="dReply" rows="9" placeholder="Taslak burada görünür; göndermeden önce düzenleyebilirsiniz."></textarea>
+              <div class="log-reason" id="dNote"></div>
+
+              <div class="row mt-3">
+                <label class="switch-label full">
+                  <span>Deneme modu (açıkken hiçbir şey gönderilmez)</span>
+                  <label class="switch">
+                    <input type="checkbox" id="inboxDryRun">
+                    <span class="slider"></span>
+                  </label>
+                </label>
+              </div>
+              <div class="actions tight">
+                <button class="btn" id="draftBtn">Taslak Oluştur</button>
+                <button class="btn" id="dryRunBtn">Dry-Run Simülasyonu Yap</button>
+                <button class="btn primary" id="sendBtn">İki Tıklamayla Onayla ve Gönder</button>
+              </div>
+            </div>
+            <div class="msg" id="dMsg"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-settings" class="tab-panel narrow">
+      <!-- ---------- eBay ---------- -->
+      <div class="card" data-channel="ebay">
+        <h2>eBay kurulumu</h2>
+        <ol class="help-list">
+          <li><a href="https://developer.ebay.com/signin" target="_blank" rel="noopener">developer.ebay.com</a> adresinde geliştirici hesabı açın.</li>
+          <li><strong>Application Keys</strong> sayfasında <em>Production</em> anahtar seti oluşturun: App ID = Client ID, Cert ID = Client Secret.</li>
+          <li><strong>User Tokens</strong> sayfasından satıcı hesabınızla izin verin. Kapsamlar: <code>commerce.message</code>, <code>sell.fulfillment</code>, <code>sell.finances</code>.</li>
+          <li>eBay'in istediği "Marketplace Account Deletion" bildirimini geliştirici panelinden ayarlayın.</li>
+        </ol>
+        <div class="row mt-3">
           <label>Ortam
-            <select id="ebay_env">
+            <select id="ebay_env" data-s>
               <option value="production">Gerçek hesap (Production)</option>
               <option value="sandbox">Test hesabı (Sandbox)</option>
             </select>
           </label>
           <label>eBay kullanıcı adınız (satıcı)
-            <input type="text" id="ebay_username" placeholder="magaza_adi">
+            <input type="text" id="ebay_username" data-s placeholder="magaza_adi">
           </label>
         </div>
         <div class="row">
-          <label>Client ID (App ID)
-            <input type="text" id="ebay_client_id" placeholder="Adiniz-uygulama-PRD-...">
-          </label>
-          <label>Client Secret (Cert ID)
-            <input type="password" id="ebay_client_secret" placeholder="PRD-...">
-          </label>
+          <label>Client ID (App ID) <input type="text" id="ebay_client_id" data-s placeholder="Adiniz-uygulama-PRD-..."></label>
+          <label>Client Secret (Cert ID) <input type="password" id="ebay_client_secret" data-s placeholder="PRD-..."></label>
         </div>
         <div class="row">
-          <label class="full">Refresh Token (User Token)
-            <input type="password" id="ebay_refresh_token" placeholder="v^1.1#i^1#...">
+          <label class="full">Refresh Token (User Token) <input type="password" id="ebay_refresh_token" data-s placeholder="v^1.1#i^1#..."></label>
+        </div>
+        <div class="row">
+          <label class="full">Yapay zekaya ek talimat (isteğe bağlı)
+            <textarea id="ebay_instructions" data-s rows="3" placeholder="Örn: Mağaza adımız Cozy Ceramics. Ürünlerimiz el yapımıdır."></textarea>
           </label>
         </div>
-        <div class="actions tight">
-          <button id="ebayTestBtn" class="btn small">eBay bağlantısını test et</button>
-          <span id="ebayTestMsg" class="msg"></span>
-        </div>
-        <details class="hint">
-          <summary>Bu bilgileri nereden alırım?</summary>
-          <ol class="help-list">
-            <li><a href="https://developer.ebay.com/signin" target="_blank" rel="noopener">developer.ebay.com</a>
-              adresinde ücretsiz bir geliştirici hesabı açın.</li>
-            <li><strong>Application Keys</strong> sayfasında bir <em>Production</em> anahtar seti oluşturun;
-              <strong>App ID</strong> = Client ID, <strong>Cert ID</strong> = Client Secret.</li>
-            <li><strong>User Tokens</strong> sayfasında "Get a Token from eBay via Your Application" deyin,
-              satıcı hesabınızla giriş yapıp izin verin. Kapsamlarda (scopes) şunlar seçili olmalı:
-              <code>commerce.message</code>, <code>sell.fulfillment</code>, <code>sell.finances</code>.
-              Size verilen <strong>Refresh Token</strong>'ı buraya yapıştırın (yaklaşık 18 ay geçerlidir).</li>
-            <li>eBay, gerçek anahtarları açmadan önce "Marketplace Account Deletion" bildirimleri için
-              bir ayar yapmanızı ister — geliştirici panelindeki yönergeleri izleyin.</li>
-          </ol>
-        </details>
+        <p class="hint">eBay cevapları her zaman çok nazik ve sıcak bir İngiliz İngilizcesiyle yazılır.</p>
       </div>
 
-      <div class="card" data-source="ebay">
+      <div class="card" data-channel="ebay">
         <h2>Hazır mesajlar</h2>
         <p class="hint">Alıcının mesajı bir hazır mesajın "ne zaman" açıklamasına uyuyorsa, yapay zeka o mesajı seçer ve
           aşağıdaki bilgiler siparişten otomatik doldurulur. Uymayan mesajlara yapay zeka kendisi nazik bir cevap yazar.</p>
@@ -92,7 +288,7 @@
         <button id="addTemplateBtn" class="btn small" type="button">+ Hazır mesaj ekle</button>
       </div>
 
-      <div class="card" data-source="ebay">
+      <div class="card" data-channel="ebay">
         <h2>İadeler</h2>
         <p class="hint">Yapay zeka yalnızca iade <em>önerir</em>. Karar aşağıdaki kurallarla verilir; alıcının mesajı bu
           kuralları değiştiremez. Varsayılan olarak her iade <strong>İadeler</strong> sekmesinde sizin onayınızı bekler.</p>
@@ -105,78 +301,228 @@
         <div class="row">
           <label class="switch-label full">
             <span>Kurallara uyan iadeleri otomatik yap</span>
-            <label class="switch">
-              <input type="checkbox" id="auto_refund">
-              <span class="slider"></span>
-            </label>
+            <label class="switch"><input type="checkbox" id="auto_refund" data-s><span class="slider"></span></label>
           </label>
         </div>
         <div class="row">
-          <label>Otomatik iade bütçesi (son 30 gün satışların %'si)
-            <input type="number" id="refund_volume_percent" min="0" step="0.5">
-          </label>
-          <label>"Ulaşmadı" iadesi için kargodan sonra en az (gün)
-            <input type="number" id="refund_min_days_after_shipping" min="0" step="1">
-          </label>
-          <label>Günde en fazla otomatik iade
-            <input type="number" id="refund_daily_limit" min="0" step="1">
-          </label>
-          <label>Fotoğraf kontrol modeli (Ollama)
-            <input type="text" id="evidence_model" placeholder="boş = yerel cevap modeli (qwen3.5:4b)">
-          </label>
+          <label>Otomatik iade bütçesi (son 30 gün satışların %'si) <input type="number" id="refund_volume_percent" data-s min="0" step="0.5"></label>
+          <label>"Ulaşmadı" iadesi için kargodan sonra en az (gün) <input type="number" id="refund_min_days_after_shipping" data-s min="0" step="1"></label>
+          <label>Günde en fazla otomatik iade <input type="number" id="refund_daily_limit" data-s min="0" step="1"></label>
+          <label>Fotoğraf kontrol modeli (Ollama) <input type="text" id="evidence_model" data-s placeholder="boş = yerel cevap modeli (qwen3.5:4b)"></label>
         </div>
         <div class="row">
           <label class="full">İade yapıldığında alıcıya gidecek mesaj (<code>{refund_amount}</code> iade tutarıdır)
-            <textarea id="refund_message" rows="6"></textarea>
+            <textarea id="refund_message" data-s rows="6"></textarea>
           </label>
         </div>
       </div>
 
-      <!-- ---------- E-posta ---------- -->
-      <div class="card" data-source="gmail">
-        <h2>E-posta bağlantısı</h2>
-        <div class="row">
-          <label>Sağlayıcı
-            <select id="provider">
-              <option value="gmail">Gmail</option>
-              <option value="outlook">Outlook / Office365</option>
-              <option value="yahoo">Yahoo</option>
-              <option value="yandex">Yandex</option>
-              <option value="custom">Diğer (manuel)</option>
+      <!-- ---------- Trendyol ---------- -->
+      <div class="card" data-channel="trendyol">
+        <h2>Trendyol kurulumu</h2>
+        <ol class="help-list">
+          <li>Satıcı panelinde <strong>Hesap Bilgilerim → Entegrasyon Bilgileri</strong> sayfasını ana kullanıcıyla açın.</li>
+          <li>Satıcı ID, API Key ve API Secret bilgilerini aşağıya yazın. Test ortamı anahtarları ayrıdır ve IP izni ister.</li>
+          <li>Kaydedip <strong>Bağlantıyı test et</strong> düğmesine basın.</li>
+        </ol>
+        <div class="row mt-3">
+          <label>Ortam
+            <select id="trendyol_env" data-s>
+              <option value="production">Gerçek hesap</option>
+              <option value="stage">Test (Stage)</option>
             </select>
           </label>
-          <label>E-posta adresi
-            <input type="email" id="email" placeholder="ornek@gmail.com">
-          </label>
+          <label>Satıcı ID <input type="text" id="trendyol_seller_id" data-s placeholder="123456"></label>
         </div>
         <div class="row">
-          <label>Uygulama şifresi (App Password)
-            <input type="password" id="app_password" placeholder="•••• •••• •••• ••••">
-          </label>
-          <label>Görünen ad (isteğe bağlı)
-            <input type="text" id="display_name" placeholder="Adınız Soyadınız">
-          </label>
+          <label>API Key <input type="text" id="trendyol_api_key" data-s></label>
+          <label>API Secret <input type="password" id="trendyol_api_secret" data-s></label>
+          <label>Mağaza kodu (storeFrontCode) <input type="text" id="trendyol_storefront" data-s placeholder="TR"></label>
         </div>
-        <div class="row custom-hosts" id="customHosts" hidden>
-          <label>IMAP sunucu:port
-            <input type="text" id="imap_combo" placeholder="imap.example.com:993">
-          </label>
-          <label>SMTP sunucu:port
-            <input type="text" id="smtp_combo" placeholder="smtp.example.com:587">
-          </label>
-        </div>
-        <p class="hint">
-          Gmail için normal şifreniz çalışmaz — Google hesabınızda 2 adımlı doğrulamayı açıp bir
-          <strong>Uygulama Şifresi</strong> oluşturmanız gerekir.
-        </p>
+        <p class="hint">Okunan: cevap bekleyen sorular ve işlem bekleyen iade talepleri. Sorulara buradan cevap verilir; cevap Trendyol
+          değerlendirmesinden sonra yayınlanır ve en az 10 karakter olmalıdır. İade talepleri kurallardan geçirilir, kabul veya ret satıcı panelinden yapılır.</p>
       </div>
 
-      <!-- ---------- Ortak ---------- -->
-      <div class="card">
-        <h2>Yapay zeka</h2>
+      <!-- ---------- Hepsiburada ---------- -->
+      <div class="card" data-channel="hepsiburada">
+        <h2>Hepsiburada kurulumu</h2>
+        <ol class="help-list">
+          <li>Satıcı panelinde <strong>Bilgilerim → Entegrasyon</strong> sayfasına gidin.</li>
+          <li><strong>Entegratör Bilgileri</strong> sekmesinden <strong>Servis Anahtarı</strong> alın; Merchant ID ile birlikte aşağıya yazın.</li>
+          <li>User-Agent olarak Hepsiburada'nın size verdiği geliştirici kullanıcı adını yazın, bu başlık zorunludur.</li>
+        </ol>
+        <div class="row mt-3">
+          <label>Ortam
+            <select id="hepsiburada_env" data-s>
+              <option value="production">Gerçek hesap</option>
+              <option value="sit">Test (SIT)</option>
+            </select>
+          </label>
+          <label>Merchant ID <input type="text" id="hepsiburada_merchant_id" data-s></label>
+        </div>
         <div class="row">
+          <label>API kullanıcı adı (boşsa Merchant ID) <input type="text" id="hepsiburada_username" data-s></label>
+          <label>Servis Anahtarı / şifre <input type="password" id="hepsiburada_password" data-s></label>
+          <label>User-Agent <input type="text" id="hepsiburada_user_agent" data-s></label>
+        </div>
+        <p class="hint">Okunan: Satıcıya Sor soruları ve talepler. Son cevap zamanı Hepsiburada'nın gönderdiği <code>expireDate</code> ile izlenir;
+          bu süre geçince soru otomatik kapanır ve cevaplanamaz. Talepler kurallardan geçirilir, kabul veya ret satıcı panelinden yapılır.</p>
+      </div>
+
+      <!-- ---------- Amazon ---------- -->
+      <div class="card" data-channel="amazon">
+        <h2>Amazon kurulumu</h2>
+        <p class="hint"><strong>Önemli:</strong> Amazon'un API'si alıcı mesajlarını okumaya izin vermez. Alıcı mesajları satıcının e-postasına
+          <code>@marketplace.amazon...</code> adresinden gelir, cevaplar aynı adrese gider. Bu yüzden iki bağlantı gerekir.</p>
+        <h2 class="mt-4">1. Alıcı mesajları (e-posta)</h2>
+        <ol class="help-list">
+          <li>Seller Central <strong>Bildirim Tercihleri</strong> bölümünde alıcı mesajlarının geldiği e-postayı belirleyin.</li>
+          <li>Bu adresi <strong>Yetkili Gönderenler</strong> listesinde tutun; Amazon başka adresten gelen cevabı kabul etmez.</li>
+          <li>E-posta sağlayıcınızdan bir uygulama şifresi alın.</li>
+        </ol>
+        <div class="row mt-3">
+          <label>Satıcı e-postası <input type="email" id="amazon_mail_address" data-s></label>
+          <label>E-posta uygulama şifresi <input type="password" id="amazon_mail_password" data-s></label>
+        </div>
+        <div class="row">
+          <label>IMAP sunucusu <input type="text" id="amazon_imap_host" data-s></label>
+          <label>SMTP sunucusu <input type="text" id="amazon_smtp_host" data-s></label>
+        </div>
+        <h2 class="mt-4">2. Sipariş bilgisi (SP-API, isteğe bağlı ama önerilir)</h2>
+        <ol class="help-list">
+          <li>Seller Central'da <strong>Develop Apps</strong> altında özel (private) uygulama kaydedin; Orders rolü gerekir.</li>
+          <li>Uygulamanın LWA Client ID ve Client Secret bilgilerini alın, <strong>Authorize</strong> ile Refresh Token üretin.</li>
+        </ol>
+        <div class="row mt-3">
+          <label>Bölge
+            <select id="amazon_region" data-s>
+              <option value="eu">Avrupa ve Türkiye</option>
+              <option value="na">Kuzey Amerika</option>
+              <option value="fe">Uzak Doğu</option>
+            </select>
+          </label>
+          <label>Pazar yeri
+            <select id="amazon_marketplace_id" data-s>
+              <option value="A33AVAJ2PDY3EV">Türkiye</option>
+              <option value="A1F83G8C2ARO7P">Birleşik Krallık</option>
+              <option value="A1PA6795UKMFR9">Almanya</option>
+              <option value="ATVPDKIKX0DER">ABD</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <label>LWA Client ID <input type="text" id="amazon_lwa_client_id" data-s></label>
+          <label>LWA Client Secret <input type="password" id="amazon_lwa_client_secret" data-s></label>
+        </div>
+        <div class="row">
+          <label class="full">Refresh Token <input type="password" id="amazon_refresh_token" data-s></label>
+        </div>
+      </div>
+
+      <!-- ---------- ortak: pazaryerleri ---------- -->
+      <div class="card" data-channel="trendyol hepsiburada amazon">
+        <h2>Cevaplar</h2>
+        <p class="hint placeholders">Kargo sorularında siparişten doldurulur:
+          <code>{buyer_name}</code> <code>{carrier}</code> <code>{shipped_date}</code> <code>{tracking_number}</code> <code>{order_id}</code></p>
+        <div class="row" data-only="trendyol">
+          <label class="full">Kargom nerede hazır mesajı <textarea id="trendyol_order_template" data-s rows="6"></textarea></label>
+          <label class="full">Yapay zekaya ek talimat <textarea id="trendyol_instructions" data-s rows="2" placeholder="Örn: Mağazamız Kupa Dünyası. Ürünler el yapımıdır."></textarea></label>
+          <label class="switch-label full"><span>Otomatik cevapla (bot açıkken; iade talepleri her zaman sizde kalır)</span>
+            <label class="switch"><input type="checkbox" id="trendyol_auto_reply" data-s><span class="slider"></span></label></label>
+        </div>
+        <div class="row" data-only="hepsiburada">
+          <label class="full">Kargom nerede hazır mesajı <textarea id="hepsiburada_order_template" data-s rows="6"></textarea></label>
+          <label class="full">Yapay zekaya ek talimat <textarea id="hepsiburada_instructions" data-s rows="2"></textarea></label>
+          <label class="switch-label full"><span>Otomatik cevapla (bot açıkken; iade talepleri her zaman sizde kalır)</span>
+            <label class="switch"><input type="checkbox" id="hepsiburada_auto_reply" data-s><span class="slider"></span></label></label>
+        </div>
+        <div class="row" data-only="amazon">
+          <label class="full">Kargom nerede hazır mesajı <textarea id="amazon_order_template" data-s rows="6"></textarea></label>
+          <label class="full">Yapay zekaya ek talimat <textarea id="amazon_instructions" data-s rows="2"></textarea></label>
+          <label class="switch-label full"><span>Otomatik cevapla (bot açıkken; iade talepleri her zaman sizde kalır)</span>
+            <label class="switch"><input type="checkbox" id="amazon_auto_reply" data-s><span class="slider"></span></label></label>
+        </div>
+      </div>
+
+      <!-- ---------- Webmail ---------- -->
+      <div class="card" data-channel="cankaya">
+        <div class="logs-header">
+          <h2>Webmail bağlantısı</h2>
+          <span class="badge skipped" id="imapBadge">Bağlı değil</span>
+        </div>
+        <p class="hint">Webmail bir satıcı botu değil, e-posta asistanınızdır: gelen kutunuzu sıralar, özetler, taslak ve yeni e-posta yazar.
+          Kendiliğinden hiçbir şey göndermez. Gelen kutusu salt okunur açılır, e-postalar okundu olarak işaretlenmez.</p>
+        <div class="row mt-3">
+          <label>E-posta <input type="email" id="ck_email" placeholder="ad.soyad@cankaya.edu.tr" autocomplete="off"></label>
+          <label>Şifre (yalnızca bu oturumda bellekte tutulur) <input type="password" id="ck_password" autocomplete="off"></label>
+        </div>
+        <div class="actions tight">
+          <button class="btn small primary" id="ckConnect" type="button">Sunucuya Bağlan</button>
+          <button class="btn small" id="ckDisconnect" type="button">Bağlantıyı Kes</button>
+          <span class="msg" id="ckMsg"></span>
+        </div>
+        <div class="row mt-3">
+          <label class="full">Sunucu (boşsa mail.cankaya.edu.tr, yedek webmail.cankaya.edu.tr)
+            <input type="text" id="webmail_host" data-s placeholder="mail.cankaya.edu.tr">
+          </label>
+        </div>
+        <p class="hint">Kampüs dışındaysanız sunucuya ulaşmak için üniversitenin VPN bağlantısı gerekebilir.</p>
+      </div>
+
+      <div class="card" data-channel="cankaya">
+        <h2>Asistan</h2>
+        <div class="row">
+          <label class="full">Adınız ve unvanınız (imza) <input type="text" id="webmail_instructor" data-s placeholder="Dr. Ad Soyad"></label>
+          <label>Varsayılan üslup
+            <select id="webmail_tone" data-s>
+              <option value="formal">Resmî</option>
+              <option value="short">Çok kısa</option>
+              <option value="warm">Sıcak</option>
+            </select>
+          </label>
+          <label>Varsayılan dil
+            <select id="webmail_language" data-s>
+              <option value="tr">Türkçe</option>
+              <option value="en">İngilizce</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="card" data-channel="cankaya">
+        <h2>Ders izlencesi</h2>
+        <p class="hint">Şablonlar ve yerel model yalnızca buradaki bilgileri kullanır. Kendi dersinizi yazın, bitince
+          <code>_sample</code> alanını <code>false</code> yapın; kayıt bilgisayarınızda kalır.</p>
+        <div class="row mt-3"><label class="full">İzlence (JSON) <textarea id="syllabusText" rows="14" class="font-mono"></textarea></label></div>
+        <div class="actions tight">
+          <button class="btn small" id="syllabusSave" type="button">İzlenceyi Kaydet</button>
+          <span class="msg" id="syllabusMsg"></span>
+        </div>
+      </div>
+
+      <!-- ---------- her kanal ---------- -->
+      <div class="actions">
+        <button id="saveBtn" class="btn primary">Ayarları Kaydet</button>
+        <span id="saveMsg" class="msg"></span>
+      </div>
+
+      <div class="card">
+        <h2 id="proofTitle">Çalıştığını göster</h2>
+        <p class="hint"><strong>Bağlantıyı test et</strong> kayıtlı bilgilerinizle gerçek servise bağlanır.
+          <strong>Örnek akışı çalıştır</strong> anahtar gerektirmez: gerçek kodu sahte bir sunucuya karşı baştan sona çalıştırır, gerçek kimseye bir şey gitmez.</p>
+        <div class="actions tight">
+          <button id="channelTestBtn" class="btn small" type="button">Bağlantıyı test et</button>
+          <button id="proofBtn" class="btn small" type="button">Örnek akışı çalıştır</button>
+        </div>
+        <div class="msg" id="proofMsg"></div>
+        <ol class="log-reason list-decimal pl-5" id="proofSteps"></ol>
+      </div>
+
+      <details class="card" id="sharedSettings">
+        <summary class="cursor-pointer text-sm font-semibold text-slate-500 uppercase tracking-wide">Tüm kanallar: yapay zeka ve deneme modu</summary>
+        <div class="row mt-4">
           <label>Sağlayıcı
-            <select id="llm_provider">
+            <select id="llm_provider" data-s>
               <option value="ollama">Ollama — yerel model, veri dışarı çıkmaz (önerilen)</option>
               <option value="gemini">Google Gemini — ücretsiz kota</option>
               <option value="groq">Groq — ücretsiz kota</option>
@@ -185,101 +531,33 @@
             </select>
           </label>
           <label>Model (boş bırakırsanız varsayılan)
-            <input type="text" id="llm_model" list="modelOptions" placeholder="">
+            <input type="text" id="llm_model" data-s list="modelOptions" placeholder="">
             <datalist id="modelOptions"></datalist>
           </label>
         </div>
-        <div class="row" data-provider="anthropic">
-          <label>Anthropic API anahtarı
-            <input type="password" id="anthropic_api_key" placeholder="sk-ant-...">
-          </label>
-        </div>
-        <div class="row" data-provider="gemini">
-          <label>Gemini API anahtarı
-            <input type="password" id="gemini_api_key" placeholder="AQ.... (eski anahtarlar AIza... ile başlar)">
-          </label>
-        </div>
-        <div class="row" data-provider="groq">
-          <label>Groq API anahtarı
-            <input type="password" id="groq_api_key" placeholder="gsk_...">
-          </label>
-        </div>
-        <div class="row" data-provider="openrouter">
-          <label>OpenRouter API anahtarı
-            <input type="password" id="openrouter_api_key" placeholder="sk-or-...">
-          </label>
-        </div>
-        <div class="row" data-provider="ollama">
-          <label>Ollama adresi
-            <input type="text" id="ollama_url" placeholder="http://localhost:11434">
-          </label>
-        </div>
+        <div class="row" data-provider="anthropic"><label>Anthropic API anahtarı <input type="password" id="anthropic_api_key" data-s placeholder="sk-ant-..."></label></div>
+        <div class="row" data-provider="gemini"><label>Gemini API anahtarı <input type="password" id="gemini_api_key" data-s placeholder="AQ.... (eski anahtarlar AIza... ile başlar)"></label></div>
+        <div class="row" data-provider="groq"><label>Groq API anahtarı <input type="password" id="groq_api_key" data-s placeholder="gsk_..."></label></div>
+        <div class="row" data-provider="openrouter"><label>OpenRouter API anahtarı <input type="password" id="openrouter_api_key" data-s placeholder="sk-or-..."></label></div>
+        <div class="row" data-provider="ollama"><label>Ollama adresi <input type="text" id="ollama_url" data-s placeholder="http://localhost:11434"></label></div>
         <p class="hint" id="providerHint"></p>
-        <div class="row" data-source="ebay">
-          <label class="full">Yapay zekaya ek talimat (isteğe bağlı)
-            <textarea id="ebay_instructions" rows="3" placeholder="Örn: Mağaza adımız Cozy Ceramics. Ürünlerimiz el yapımıdır, küçük renk farkları olabilir."></textarea>
-          </label>
-        </div>
-        <p class="hint" data-source="ebay">eBay cevapları her zaman çok nazik ve sıcak bir İngiliz İngilizcesiyle yazılır.</p>
-        <div class="row" data-source="gmail">
-          <label class="full">Cevap tarzı talimatı
-            <textarea id="persona_instructions" rows="3" placeholder="Örn: Samimi ama profesyonel bir dille, Türkçe ve kısa cevap ver."></textarea>
-          </label>
-        </div>
-        <div class="row" data-source="gmail">
-          <label class="full">İmza (isteğe bağlı)
-            <textarea id="signature" rows="2" placeholder="Örn: Saygılarımla, Ad Soyad"></textarea>
-          </label>
-        </div>
-      </div>
-
-      <div class="card">
-        <h2>Davranış</h2>
-        <div class="row">
-          <label>Kontrol sıklığı (saniye)
-            <input type="number" id="poll_interval_seconds" min="15" step="15" value="60">
-          </label>
+        <p class="hint">Gelen Kutusu taslakları, buradaki seçimden bağımsız olarak yalnızca yerel modelle yazılır. Bulut seçimi eBay botunu etkiler.</p>
+        <div class="row mt-3">
+          <label>Kontrol sıklığı (saniye) <input type="number" id="poll_interval_seconds" data-s min="15" step="15" value="60"></label>
           <label class="switch-label">
             <span>Deneme modu (hiçbir şey gönderme / iade yapma, sadece kaydet)</span>
-            <label class="switch">
-              <input type="checkbox" id="dry_run">
-              <span class="slider"></span>
-            </label>
+            <label class="switch"><input type="checkbox" id="dry_run" data-s><span class="slider"></span></label>
           </label>
         </div>
-        <div class="row" data-source="gmail">
-          <label class="full">Yok sayılacak gönderen anahtar kelimeleri (virgülle ayırın)
-            <input type="text" id="ignore_keywords" placeholder="noreply, bildirim@, mailer-daemon">
-          </label>
-        </div>
-      </div>
-
-      <div class="actions">
-        <button id="saveBtn" class="btn primary">Ayarları Kaydet</button>
-        <button id="testLlmBtn" class="btn">Yapay Zekayı Test Et</button>
-        <span id="saveMsg" class="msg"></span>
-      </div>
-      <div class="card" id="testResult" hidden></div>
-
-      <div class="card" id="help">
-        <h2>Nasıl çalışır?</h2>
-        <ol class="help-list">
-          <li>Mesaj kaynağını seçin ve bağlantı bilgilerini girin.</li>
-          <li>Bir yapay zeka sağlayıcısı seçip anahtarını yapıştırın (en kolay ücretsiz seçenek
-            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Gemini</a>).</li>
-          <li><strong>Ayarları Kaydet</strong>, sonra <strong>Yapay Zekayı Test Et</strong> ile örnek bir
-            mesaja nasıl cevap verdiğini görün.</li>
-          <li>Önce <strong>Deneme modu</strong> açıkken çalıştırın; "Kayıtlar" sekmesinden botun ne yapacağını
-            görüp emin olunca kapatın.</li>
-          <li>Alt kısımdaki <strong>Botu Başlat</strong> düğmesine basın.</li>
-        </ol>
-      </div>
+        <div class="actions tight"><button id="testLlmBtn" class="btn small" type="button">Yapay Zekayı Test Et</button></div>
+        <div id="testResult" class="mt-3" hidden></div>
+      </details>
     </section>
 
-    <section id="tab-logs" class="tab-panel">
+    <section id="tab-logs" class="tab-panel narrow">
       <div class="card">
         <div class="logs-header">
-          <h2>İşlenen mesajlar</h2>
+          <h2 id="logsTitle">İşlenen mesajlar</h2>
           <button id="refreshLogsBtn" class="btn small">Yenile</button>
         </div>
         <div id="logsList" class="logs-list">
@@ -288,7 +566,7 @@
       </div>
     </section>
 
-    <section id="tab-refunds" class="tab-panel">
+    <section id="tab-refunds" class="tab-panel narrow">
       <div class="card">
         <div class="logs-header">
           <h2>Onay bekleyen iadeler</h2>
@@ -301,7 +579,7 @@
         <div id="refundHistory" class="logs-list"></div>
       </div>
     </section>
-  </main>
+    </main>
 
   <footer class="bottombar">
     <button id="checkNowBtn" class="btn">Şimdi Kontrol Et</button>
@@ -309,6 +587,866 @@
     <span id="footerMsg" class="msg"></span>
   </footer>
 
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
+  <script>
+const $ = (id) => document.getElementById(id);
+
+const STATUS_LABELS = {
+  sent: "Gönderildi",
+  skipped: "Atlandı",
+  dry_run: "Deneme",
+  error: "Hata",
+  simulated: "Gönderilmedi",
+  sample: "Örnek akış",
+};
+
+const REFUND_STATUS_LABELS = {
+  pending: "Onay bekliyor",
+  processing: "İşleniyor",
+  refunded: "İade yapıldı",
+  rejected: "Reddedildi",
+  failed: "Başarısız",
+};
+
+const REFUND_REASON_LABELS = {
+  ITEM_NOT_RECEIVED: "Ürün ulaşmadı",
+  ITEM_NOT_AS_DESCRIBED: "Hasarlı / açıklamaya uymuyor",
+  BUYER_CANCEL: "Alıcı iptal istedi",
+  OTHER_ADJUSTMENT: "Diğer",
+};
+
+const SECRET_KEYS = [
+  "anthropic_api_key", "gemini_api_key", "groq_api_key", "openrouter_api_key", "ebay_client_secret", "ebay_refresh_token",
+  "trendyol_api_secret", "hepsiburada_password", "amazon_lwa_client_secret", "amazon_refresh_token", "amazon_mail_password",
+];
+
+const PROVIDER_HINTS = {
+  gemini: 'Ücretsiz anahtar: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> — Google hesabınızla giriş yapıp "Create API key" deyin. Varsayılan model en güçlü ücretsiz model olan <strong>Gemini 3.8 Flash</strong>; günlük kota dolarsa bot otomatik olarak sıradaki ücretsiz modele geçer.<br><strong>Gizlilik:</strong> Google, ücretsiz katmanda gönderilen verileri ürünlerini geliştirmek için kullanabilir — yani gelen mesajlarınızın içeriği de. Hassas yazışmalarınız varsa ücretli katmanı, Claude\'u veya bilgisayarınızda çalışan Ollama\'yı tercih edin.',
+  groq: 'Ücretsiz anahtar: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> — çok hızlı, dakikalık istek sınırı var.',
+  openrouter: 'Ücretsiz anahtar: <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> — adı ":free" ile biten modeller ücretsizdir.',
+  ollama: '<strong>Tamamen yerel:</strong> mesajlar bilgisayarınızdan hiç çıkmaz, anahtar ve ücret yok. <a href="https://ollama.com/download" target="_blank" rel="noopener">ollama.com</a> adresinden kurup terminalde <code>ollama pull qwen3.5:4b</code> çalıştırın.',
+  anthropic: 'Ücretli: <a href="https://console.anthropic.com/" target="_blank" rel="noopener">console.anthropic.com</a> üzerinden anahtar alınır, kullandıkça ödenir.',
+};
+
+let providers = {};
+let isDemo = false;
+
+function showDemoBanner(message) {
+  if (document.getElementById("demoBanner")) return;
+  const banner = document.createElement("div");
+  banner.id = "demoBanner";
+  banner.className = "demo-banner";
+  banner.textContent = message;
+  document.querySelector(".container").prepend(banner);
+}
+
+function escapeHtml(str) {
+  const div = document.createElement("div");
+  div.textContent = str == null ? "" : String(str);
+  return div.innerHTML;
+}
+
+function flash(el, text, ok, ms = 5000) {
+  el.textContent = text || "";
+  el.className = ok === undefined ? "msg" : ok ? "msg ok" : "msg err";
+  if (ms) setTimeout(() => (el.textContent = ""), ms);
+}
+
+// ---- yapay zeka sağlayıcısı ------------------------------------------------
+function updateProviderUI() {
+  const p = $("llm_provider").value;
+  document.querySelectorAll("[data-provider]").forEach((row) => {
+    row.hidden = row.dataset.provider !== p;
+  });
+  $("providerHint").innerHTML = PROVIDER_HINTS[p] || "";
+  $("llm_model").placeholder = providers[p] ? providers[p].default_model : "";
+  const models = (providers[p] && providers[p].models) || [];
+  $("modelOptions").innerHTML = models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
+  if (p === "ollama") loadOllamaModels();
+}
+
+async function loadOllamaModels() {
+  const status = document.createElement("div");
+  status.className = "log-reason";
+  status.textContent = "Ollama kontrol ediliyor…";
+  $("providerHint").appendChild(status);
+  try {
+    const data = await (await fetch("/api/ollama/models")).json();
+    if ($("llm_provider").value !== "ollama") return;
+    if (data.demo) {
+      status.className = "log-reason";
+      status.textContent = "Demo: yerel model (qwen3.5:4b) satıcının bilgisayarında çalışır, bu sunucuda değil.";
+      return;
+    }
+    if (!data.ok) {
+      status.className = "log-reason msg err";
+      status.textContent = data.message;
+      return;
+    }
+    $("modelOptions").innerHTML = data.models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
+    status.className = data.models.length ? "log-reason msg ok" : "log-reason warn";
+    status.textContent = data.models.length
+      ? `Ollama çalışıyor. Kurulu modeller: ${data.models.join(", ")}`
+      : "Ollama çalışıyor ama hiç model kurulu değil.";
+  } catch (e) {
+    status.className = "log-reason msg err";
+    status.textContent = "Ollama kontrol edilemedi: " + e.message;
+  }
+}
+
+$("llm_provider").addEventListener("change", () => {
+  $("llm_model").value = "";
+  updateProviderUI();
+});
+
+// ---- sekmeler ---------------------------------------------------------------
+function showTab(name) {
+  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
+  if (name === "logs") loadLogs();
+  if (name === "settings" && currentChannel === "cankaya") loadSyllabus();
+  if (name === "refunds") loadRefunds();
+}
+
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => showTab(btn.dataset.tab));
+});
+
+// ---- hazır mesajlar ---------------------------------------------------------
+function templateBlock(t = { name: "", when: "", text: "" }) {
+  const wrap = document.createElement("div");
+  wrap.className = "template-item";
+  wrap.innerHTML = `
+    <div class="row">
+      <label>Adı
+        <input type="text" class="t-name" placeholder="Örn: Siparişim nerede">
+      </label>
+      <button type="button" class="btn small danger t-remove">Sil</button>
+    </div>
+    <div class="row">
+      <label class="full">Ne zaman kullanılsın? (yapay zeka bu açıklamaya bakarak seçer)
+        <input type="text" class="t-when" placeholder="Örn: The buyer asks where their order is or says it hasn't arrived.">
+      </label>
+    </div>
+    <div class="row">
+      <label class="full">Mesaj
+        <textarea class="t-text" rows="7"></textarea>
+      </label>
+    </div>`;
+  wrap.querySelector(".t-name").value = t.name || "";
+  wrap.querySelector(".t-when").value = t.when || "";
+  wrap.querySelector(".t-text").value = t.text || "";
+  wrap.querySelector(".t-remove").addEventListener("click", () => wrap.remove());
+  return wrap;
+}
+
+function renderTemplates(templates) {
+  const list = $("templatesList");
+  list.innerHTML = "";
+  (templates || []).forEach((t) => list.appendChild(templateBlock(t)));
+}
+
+function collectTemplates() {
+  return [...document.querySelectorAll(".template-item")]
+    .map((el) => ({
+      name: el.querySelector(".t-name").value.trim(),
+      when: el.querySelector(".t-when").value.trim(),
+      text: el.querySelector(".t-text").value,
+    }))
+    .filter((t) => t.name && t.text.trim());
+}
+
+$("addTemplateBtn").addEventListener("click", () => {
+  const block = templateBlock();
+  $("templatesList").appendChild(block);
+  block.querySelector(".t-name").focus();
+});
+
+// ---- ayarlar ------------------------------------------------------------------
+function settingFields() {
+  return [...document.querySelectorAll("[data-s]")];
+}
+
+async function loadSettings() {
+  const s = await (await fetch("/api/settings")).json();
+  settingFields().forEach((input) => {
+    if (input.type === "checkbox") input.checked = !!s[input.id];
+    else if (SECRET_KEYS.includes(input.id)) {
+      if (!input.dataset.origPlaceholder) input.dataset.origPlaceholder = input.placeholder;
+      input.value = "";
+      input.placeholder = s["has_" + input.id] ? "•••• kayıtlı (değiştirmek için yazın)" : input.dataset.origPlaceholder;
+    } else input.value = s[input.id] ?? "";
+  });
+  renderTemplates(s.templates);
+  updateProviderUI();
+  $("inboxDryRun").checked = !!s.dry_run;
+  $("ckTone").value = s.webmail_tone || "formal";
+  $("ckLanguage").value = s.webmail_language || "tr";
+}
+
+// Saves only what this channel shows, plus the shared card.
+async function saveSettings() {
+  const payload = { source: "ebay" };
+  settingFields().forEach((input) => {
+    const card = input.closest("[data-channel]");
+    if (card && !inChannel(card)) return;
+    if (input.type === "checkbox") payload[input.id] = input.checked;
+    else if (SECRET_KEYS.includes(input.id) || input.type === "password") payload[input.id] = input.value.trim();
+    else payload[input.id] = input.value;
+  });
+  if (currentChannel === "ebay") payload.templates = collectTemplates();
+  payload.poll_interval_seconds = parseInt($("poll_interval_seconds").value, 10) || 60;
+
+  const data = await postJson("/api/settings", payload);
+  if (!data.ok) throw new Error(data.message || "Kaydedilemedi");
+  await loadSettings();
+  await loadChannels();
+}
+
+$("saveBtn").addEventListener("click", async () => {
+  flash($("saveMsg"), "Kaydediliyor…", undefined, 0);
+  try {
+    await saveSettings();
+    flash($("saveMsg"), "Kaydedildi ✓", true);
+  } catch (e) {
+    flash($("saveMsg"), "Hata: " + e.message, false);
+  }
+});
+
+$("channelTestBtn").addEventListener("click", async () => {
+  const btn = $("channelTestBtn");
+  btn.disabled = true;
+  $("proofSteps").innerHTML = "";
+  flash($("proofMsg"), "Kaydedilip test ediliyor…", undefined, 0);
+  try {
+    if (!isDemo) await saveSettings();
+    const data = await postJson(`/api/channels/${currentChannel}/test`);
+    flash($("proofMsg"), data.message, data.ok, 0);
+    await loadChannels();
+  } catch (e) {
+    flash($("proofMsg"), "Hata: " + e.message, false, 0);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("proofBtn").addEventListener("click", async () => {
+  const data = await postJson(`/api/channels/${currentChannel}/proof`);
+  flash($("proofMsg"), data.message, data.ok, 0);
+  $("proofSteps").innerHTML = (data.steps || []).map(stepRow).join("");
+  loadLogs();
+});
+
+function stepRow(step) {
+  return `<li><code>${escapeHtml(step.what)}</code> → ${escapeHtml(step.result)}</li>`;
+}
+
+// ---- durum / başlat-durdur ---------------------------------------------
+async function refreshStatus() {
+  const s = await (await fetch("/api/status")).json();
+  const dot = $("statusDot");
+  const text = $("statusText");
+  const toggleBtn = $("toggleBtn");
+
+  if (s.demo) {
+    isDemo = true;
+    showDemoBanner(s.demo_message);
+  }
+  if (s.last_error) {
+    dot.className = "dot error";
+    text.textContent = "Hata: " + s.last_error;
+  } else if (s.running) {
+    dot.className = "dot on";
+    text.textContent = "Çalışıyor" + (s.last_check ? " · son kontrol: " + s.last_check : "");
+  } else {
+    dot.className = "dot off";
+    text.textContent = "Durduruldu";
+  }
+  toggleBtn.textContent = s.running ? "Botu Durdur" : "Botu Başlat";
+  toggleBtn.classList.toggle("stop", !!s.running);
+}
+
+$("toggleBtn").addEventListener("click", async () => {
+  const isRunning = $("toggleBtn").textContent.includes("Durdur");
+  $("toggleBtn").disabled = true;
+  try {
+    const data = await (await fetch(isRunning ? "/api/stop" : "/api/start", { method: "POST" })).json();
+    flash($("footerMsg"), data.message, data.ok);
+  } finally {
+    $("toggleBtn").disabled = false;
+    await refreshStatus();
+  }
+});
+
+$("checkNowBtn").addEventListener("click", async () => {
+  $("checkNowBtn").disabled = true;
+  flash($("footerMsg"), "Kontrol ediliyor…", undefined, 0);
+  try {
+    const data = await (await fetch("/api/check-now", { method: "POST" })).json();
+    flash($("footerMsg"), data.message, data.ok);
+    await loadLogs();
+    await loadRefunds();
+  } finally {
+    $("checkNowBtn").disabled = false;
+    await refreshStatus();
+  }
+});
+
+// ---- kayıtlar ---------------------------------------------------------------
+async function loadLogs() {
+  const logs = await (await fetch(`/api/logs?channel=${currentChannel}`)).json();
+  const label = (channels.find((c) => c.key === currentChannel) || {}).label || "";
+  $("logsTitle").textContent = `${label} kayıtları`;
+  const list = $("logsList");
+  if (!logs.length) {
+    list.innerHTML = '<p class="empty">Henüz kayıt yok.</p>';
+    return;
+  }
+  list.innerHTML = logs
+    .map((log) => `
+      <div class="log-item">
+        <div class="log-top">
+          <span class="log-from">${escapeHtml(log.from)}</span>
+          <span class="badge ${escapeHtml(log.status)}">${escapeHtml(STATUS_LABELS[log.status] || log.status)}</span>
+        </div>
+        <div class="log-subject">${escapeHtml(log.subject)}</div>
+        ${log.snippet ? `<div class="log-quote">“${escapeHtml(log.snippet)}”</div>` : ""}
+        ${log.reply_text ? `<div class="log-reply">${escapeHtml(log.reply_text)}</div>` : ""}
+        ${log.reason ? `<div class="log-reason">${escapeHtml(log.reason)}</div>` : ""}
+        ${log.steps ? `<details class="hint"><summary>Yapılan ${log.steps.length} istek</summary><ol class="log-reason list-decimal pl-5">${log.steps.map(stepRow).join("")}</ol></details>` : ""}
+        <div class="log-time">${escapeHtml(log.timestamp)}${log.model ? " · " + escapeHtml(log.model) : ""}</div>
+      </div>`)
+    .join("");
+}
+
+$("refreshLogsBtn").addEventListener("click", loadLogs);
+
+// ---- iadeler ------------------------------------------------------------------
+function money(amount, currency) {
+  const symbols = { GBP: "£", EUR: "€", USD: "$" };
+  const value = Number(amount);
+  if (Number.isNaN(value)) return "";
+  return symbols[currency] ? symbols[currency] + value.toFixed(2) : `${value.toFixed(2)} ${currency}`;
+}
+
+const EVIDENCE_LABELS = {
+  verified: "Kanıtlandı",
+  rejected: "Alıcı aleyhine",
+  unverified: "Doğrulanamadı",
+  missing: "Kanıt yok",
+};
+const RESPONSIBILITY_LABELS = { shipping: "kargo", product: "ürün", buyer: "alıcı", unclear: "belirsiz" };
+
+function evidenceBlock(ev) {
+  if (!ev) return "";
+  const photos = (ev.photos || []).map((p) => `<li>${escapeHtml(p.name)}: ${
+    p.error ? escapeHtml(p.error) : `${escapeHtml(p.description)} (sorumlu: ${escapeHtml(RESPONSIBILITY_LABELS[p.responsibility] || p.responsibility)})`
+  }</li>`).join("");
+  return `<div class="log-reason ${ev.status === "verified" ? "" : "warn"}">Kanıt — ${escapeHtml(EVIDENCE_LABELS[ev.status] || ev.status)}: ${escapeHtml(ev.summary || "")}</div>
+    ${photos ? `<ul class="log-reason">${photos}</ul>` : ""}`;
+}
+
+function refundCard(r, actions) {
+  const problems = (r.problems || []).length
+    ? `<div class="log-reason warn">Otomatik yapılmama sebebi: ${escapeHtml(r.problems.join("; "))}</div>`
+    : "";
+  return `
+    <div class="log-item" data-refund="${escapeHtml(r.id)}">
+      <div class="log-top">
+        <span class="log-from">${escapeHtml(r.buyer)} · <strong>${escapeHtml(money(r.amount, r.currency))}</strong></span>
+        <span class="badge ${r.status === "refunded" ? "sent" : r.status === "pending" ? "dry_run" : r.status === "failed" ? "error" : "skipped"}">${escapeHtml(REFUND_STATUS_LABELS[r.status] || r.status)}</span>
+      </div>
+      <div class="log-subject">${escapeHtml(r.item_title)} · Sipariş ${escapeHtml(r.order_id)}</div>
+      <div class="log-reason">Sebep: ${escapeHtml(REFUND_REASON_LABELS[r.reason] || r.reason)}${r.explanation ? " — " + escapeHtml(r.explanation) : ""}</div>
+      ${evidenceBlock(r.evidence)}
+      ${problems}
+      ${r.error ? `<div class="log-reason msg err">${escapeHtml(r.error)}</div>` : ""}
+      ${actions ? `
+        <div class="actions tight">
+          <button class="btn small primary r-approve">İadeyi onayla</button>
+          <button class="btn small r-reject">Reddet</button>
+          <span class="msg r-msg"></span>
+        </div>` : ""}
+      <div class="log-time">${escapeHtml(r.created)}${r.auto ? " · otomatik" : ""}</div>
+    </div>`;
+}
+
+async function loadRefunds() {
+  const refunds = await (await fetch("/api/refunds")).json();
+  const pending = refunds.filter((r) => r.status === "pending");
+  const history = refunds.filter((r) => r.status !== "pending");
+
+  $("pendingCount").hidden = !pending.length;
+  $("pendingCount").textContent = pending.length;
+
+  $("pendingList").innerHTML = pending.length
+    ? pending.map((r) => refundCard(r, true)).join("")
+    : '<p class="empty">Onay bekleyen iade yok.</p>';
+  $("refundHistory").innerHTML = history.length
+    ? history.map((r) => refundCard(r, false)).join("")
+    : '<p class="empty">Henüz iade geçmişi yok.</p>';
+
+  document.querySelectorAll("#pendingList [data-refund]").forEach((card) => {
+    const id = card.dataset.refund;
+    const refund = pending.find((r) => r.id === id);
+    const approveBtn = card.querySelector(".r-approve");
+    const msg = card.querySelector(".r-msg");
+
+    // Two-step confirm: real money leaves the account, so the first click only arms the button.
+    approveBtn.addEventListener("click", async () => {
+      if (!approveBtn.dataset.armed) {
+        approveBtn.dataset.armed = "1";
+        approveBtn.textContent = `Eminim, ${money(refund.amount, refund.currency)} iade et`;
+        flash(msg, "Onaylarsanız eBay üzerinden gerçek iade yapılır.", undefined, 0);
+        return;
+      }
+      approveBtn.disabled = true;
+      flash(msg, "İade yapılıyor…", undefined, 0);
+      const data = await (await fetch(`/api/refunds/${encodeURIComponent(id)}/approve`, { method: "POST" })).json();
+      flash(msg, data.message, data.ok, 0);
+      setTimeout(loadRefunds, 1500);
+    });
+
+    card.querySelector(".r-reject").addEventListener("click", async () => {
+      const data = await (await fetch(`/api/refunds/${encodeURIComponent(id)}/reject`, { method: "POST" })).json();
+      flash(msg, data.message, data.ok, 0);
+      setTimeout(loadRefunds, 1000);
+    });
+  });
+}
+
+$("refreshRefundsBtn").addEventListener("click", loadRefunds);
+
+// ---- yapay zeka testi -------------------------------------------------------
+$("testLlmBtn").addEventListener("click", async () => {
+  const box = $("testResult");
+  const btn = $("testLlmBtn");
+  btn.disabled = true;
+  box.hidden = false;
+  box.innerHTML = '<p class="empty">Ayarlar kaydediliyor ve yapay zeka örnek bir mesaja cevap yazıyor…</p>';
+  try {
+    if (!isDemo) await saveSettings();
+    const data = await (await fetch("/api/test-llm", { method: "POST" })).json();
+    if (!data.ok) {
+      box.innerHTML = `<h2>Test başarısız</h2><div class="log-reason msg err">${escapeHtml(data.message)}</div>`;
+      return;
+    }
+    const d = data.decision;
+    box.innerHTML = `
+      <h2>Test sonucu</h2>
+      <div class="log-subject"><strong>Örnek mesaj</strong> — ${escapeHtml(data.sample.sender)}</div>
+      <div class="log-quote">“${escapeHtml(data.sample.body)}”</div>
+      <div class="log-subject" style="margin-top:12px"><strong>Botun cevabı</strong>
+        <span class="badge ${d.should_reply ? "sent" : "skipped"}">${d.should_reply ? "Cevap verir" : "Atlar"}</span></div>
+      ${d.reply ? `<div class="log-reply">${escapeHtml(d.reply)}</div>` : ""}
+      <div class="log-reason">${escapeHtml(d.reason)}</div>
+      <div class="log-reason">Kullanılan model: ${escapeHtml(d.model)}</div>`;
+  } catch (e) {
+    box.innerHTML = `<h2>Test başarısız</h2><div class="log-reason msg err">${escapeHtml(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+
+// ---- kanallar ----------------------------------------------------------------
+const MODE_LABELS = { live: "Canlı", waiting: "API bekliyor", mock: "Giriş bekliyor" };
+const KIND_LABELS = { question: "Soru", claim: "İade talebi", relay: "Alıcı mesajı", order: "Mesaj" };
+const CATEGORY_LABELS = { decision: "Kararınız gerekli", course: "Ders", other: "Diğer" };
+let channels = [];
+let currentChannel = "ebay";
+let currentMessage = null;
+let inboxMessages = [];
+let mailFilter = "";
+let sendToken = null;
+let composeToken = null;
+let ckMode = "template";
+
+function channelUrl(path = "") {
+  return `/api/channels/${currentChannel}/messages${path}`;
+}
+
+async function postJson(url, body = {}) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return res.json();
+}
+
+async function loadChannels() {
+  channels = (await (await fetch("/api/channels")).json()).channels;
+  $("channelPicker").innerHTML = "";
+  channels.forEach((c) => {
+    const btn = document.createElement("button");
+    btn.className = "channel-btn" + (c.key === currentChannel ? " active" : "");
+    btn.innerHTML = `${escapeHtml(c.label)} <span class="mode-chip ${c.mode === "live" ? "live" : ""}">${escapeHtml(MODE_LABELS[c.mode] || c.mode)}</span>`;
+    btn.addEventListener("click", () => selectChannel(c.key));
+    $("channelPicker").appendChild(btn);
+  });
+  showConnection();
+}
+
+function inChannel(el) {
+  return el.dataset.channel.split(" ").includes(currentChannel);
+}
+
+// The whole page follows the channel: each one shows only its own settings, records and tools.
+function applyChannel() {
+  const key = currentChannel;
+  document.querySelectorAll("[data-channel]").forEach((el) => (el.hidden = !inChannel(el)));
+  document.querySelectorAll("[data-only]").forEach((el) => (el.hidden = el.dataset.only !== key));
+  const isEbay = key === "ebay", isMail = key === "cankaya";
+  $("refundsTab").style.display = isEbay ? "" : "none";
+  document.querySelector(".bottombar").hidden = isMail;
+  $("composeCard").hidden = true;
+  $("inboxTitle").textContent = isMail ? "Gelen kutusu" : "Gelen mesajlar";
+  $("rulesTitle").textContent = isMail ? "Karar kontrolü" : "Kural motoru";
+  const label = (channels.find((c) => c.key === key) || {}).label || "";
+  $("proofTitle").textContent = `${label}: çalıştığını göster`;
+  $("proofMsg").textContent = "";
+  $("proofSteps").innerHTML = "";
+  if (!isEbay && document.querySelector('.tab-btn[data-tab="refunds"]').classList.contains("active")) showTab("inbox");
+}
+
+async function selectChannel(key) {
+  currentChannel = key;
+  closeMessage();
+  await loadChannels();
+  applyChannel();
+  await Promise.all([loadInbox(), loadLogs()]);
+  if (key === "cankaya" && document.querySelector('.tab-btn[data-tab="settings"]').classList.contains("active")) loadSyllabus();
+}
+
+function showNotice(status) {
+  const box = $("channelNotice");
+  box.hidden = status.mode === "live" && !status.error;
+  $("channelNoticeText").textContent = status.mode === "live"
+    ? `${status.label}: ${status.detail}`
+    : `${status.label}: ${status.detail}. Bu kayıtlara gerçek mesaj gönderilmez.`;
+}
+
+function showConnection() {
+  const status = channels.find((c) => c.key === "cankaya");
+  if (!status) return;
+  $("imapBadge").textContent = status.mode === "live" ? "Canlı IMAP" : "Bağlı değil";
+  $("imapBadge").className = "badge " + (status.mode === "live" ? "sent" : "dry_run");
+  if (status.email) $("ck_email").value = status.email;
+  $("ckMsg").textContent = status.detail;
+}
+
+$("openSetup").addEventListener("click", () => showTab("settings"));
+
+function slaBadge(sla) {
+  if (!sla || !sla.state) return "";
+  const text = sla.state === "breached" ? "Süre doldu" : `Kalan: ${sla.hours_left} saat`;
+  const cls = sla.state === "breached" ? "error" : sla.state === "warning" ? "dry_run" : "skipped";
+  return `<span class="badge ${cls}">${escapeHtml(text)}</span>`;
+}
+
+async function loadInbox() {
+  const list = $("inboxList");
+  list.innerHTML = '<p class="empty">Yükleniyor…</p>';
+  const channel = currentChannel;
+  const data = await (await fetch(channelUrl())).json();
+  if (channel !== currentChannel) return;
+  showNotice(data.status);
+  inboxMessages = data.messages;
+  renderInbox();
+}
+
+function matchesMailFilters(m) {
+  if (currentChannel !== "cankaya") return true;
+  const needle = $("mailSearch").value.trim().toLocaleLowerCase("tr");
+  const text = `${m.sender_name} ${m.sender} ${m.subject} ${m.body}`.toLocaleLowerCase("tr");
+  return (!mailFilter || m.category === mailFilter) && (!needle || text.includes(needle));
+}
+
+function messageTag(m) {
+  if (m.category) return `<span class="badge ${m.category === "decision" ? "error" : "skipped"}">${escapeHtml(CATEGORY_LABELS[m.category])}</span>`;
+  return KIND_LABELS[m.kind] ? `<span class="badge skipped">${escapeHtml(KIND_LABELS[m.kind])}</span>` : "";
+}
+
+function renderInbox() {
+  const list = $("inboxList");
+  const visible = inboxMessages.filter(matchesMailFilters);
+  list.innerHTML = visible.length ? "" : '<p class="empty">Gösterilecek mesaj yok.</p>';
+  visible.forEach((m) => {
+    const item = document.createElement("button");
+    item.className = "inbox-item" + (currentMessage && currentMessage.id === m.id ? " active" : "");
+    item.innerHTML = `
+      <div class="log-top">
+        <span class="log-from">${escapeHtml(m.sender_name)}</span>
+        <span class="flex flex-wrap gap-1 justify-end">
+          ${m.sample ? '<span class="badge sample">Örnek</span>' : ""}
+          ${messageTag(m)}
+          ${m.answered ? '<span class="badge sent">Cevaplandı</span>' : ""}
+          ${m.no_response_needed ? '<span class="badge skipped">No response needed</span>' : ""}
+          ${slaBadge(m.sla)}
+        </span>
+      </div>
+      <div class="log-subject">${escapeHtml(m.subject)}</div>
+      <div class="log-reason">${escapeHtml(m.body.slice(0, 90))}</div>`;
+    item.addEventListener("click", () => {
+      document.querySelectorAll(".inbox-item").forEach((x) => x.classList.remove("active"));
+      item.classList.add("active");
+      openMessage(m.id);
+    });
+    list.appendChild(item);
+  });
+}
+
+$("mailSearch").addEventListener("input", renderInbox);
+document.querySelectorAll("#mailFilters button").forEach((b) => {
+  b.addEventListener("click", () => {
+    mailFilter = b.dataset.value;
+    document.querySelectorAll("#mailFilters button").forEach((x) => x.classList.toggle("active", x === b));
+    renderInbox();
+  });
+});
+
+function closeMessage() {
+  currentMessage = null;
+  $("detail").hidden = true;
+  $("detailEmpty").hidden = false;
+  disarmSend();
+}
+
+function disarmSend() {
+  sendToken = null;
+  $("sendBtn").textContent = "İki Tıklamayla Onayla ve Gönder";
+  $("sendBtn").classList.remove("armed");
+}
+
+function contextLine(context) {
+  const d = context.data || {};
+  if (d.error) return d.error;
+  if (d.order) {
+    const o = d.order;
+    return `Sipariş ${o.order_id} · ${(o.items || []).join(", ")} · ${o.total} ${o.currency} · ${o.carrier || ""} ${o.tracking_number || ""}`;
+  }
+  if ("course" in d) {
+    const warning = d.sample_syllabus ? " · ÖRNEK izlence verisi: göndermeden önce kontrol edin" : "";
+    return `Ders: ${d.course || "bulunamadı"}${warning}`;
+  }
+  return "Eşleşen sipariş yok";
+}
+
+async function openMessage(id) {
+  disarmSend();
+  $("dMsg").textContent = "";
+  $("dNote").textContent = "";
+  $("dSummary").textContent = "";
+  $("dReply").value = "";
+  const data = await (await fetch(channelUrl("/" + encodeURIComponent(id)))).json();
+  currentMessage = data.message;
+  $("detailEmpty").hidden = true;
+  $("detail").hidden = false;
+  $("dSender").textContent = `${data.message.sender_name} <${data.message.sender}>`;
+  $("dTime").textContent = data.message.received_at;
+  $("dSubject").textContent = data.message.subject;
+  $("dBody").textContent = data.message.body;
+  $("dContext").textContent = contextLine(data.context);
+  $("dRules").innerHTML = data.rules.checks.map((c) => `
+    <div class="rule-box ${escapeHtml(c.status)}">
+      <strong>${c.status === "fail" ? "⚠ " : ""}${escapeHtml(c.label)}</strong><br>${escapeHtml(c.detail)}
+    </div>`).join("");
+  const canReply = data.message.can_reply !== false;
+  $("replyArea").hidden = !canReply;
+  $("dViolations").textContent = !canReply
+    ? "Bu talebe API üzerinden yazılı cevap verilemiyor: satıcı panelinden işlem yapın. Kurallar yol gösterir."
+    : data.rules.requires_approval ? "Bu mesaj otomatik gönderilemez: kararı siz verirsiniz." : "";
+  $("ckTemplate").value = data.context.data.suggested_template || "";
+}
+
+$("draftBtn").addEventListener("click", async () => {
+  if (!currentMessage) return;
+  const btn = $("draftBtn");
+  btn.disabled = true;
+  disarmSend();
+  $("dNote").textContent = "Taslak hazırlanıyor…";
+  try {
+    const d = await postJson(channelUrl(`/${encodeURIComponent(currentMessage.id)}/draft`), {
+      mode: currentChannel === "cankaya" ? ckMode : "auto",
+      template_id: $("ckTemplate").value,
+      tone: $("ckTone").value,
+      language: $("ckLanguage").value,
+    });
+    $("dReply").value = d.text || "";
+    $("dNote").textContent = [d.model && `Model: ${d.model}`, d.note].filter(Boolean).join(" · ");
+  } catch (e) {
+    $("dNote").textContent = "Taslak oluşturulamadı: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("summaryBtn").addEventListener("click", async () => {
+  if (!currentMessage) return;
+  $("summaryBtn").disabled = true;
+  $("dSummary").textContent = "Özetleniyor…";
+  try {
+    const d = await postJson(channelUrl(`/${encodeURIComponent(currentMessage.id)}/summary`));
+    $("dSummary").textContent = d.text || d.note;
+  } finally {
+    $("summaryBtn").disabled = false;
+  }
+});
+
+$("dReply").addEventListener("input", disarmSend);
+
+$("dryRunBtn").addEventListener("click", async () => {
+  if (!currentMessage) return;
+  const data = await postJson(channelUrl(`/${encodeURIComponent(currentMessage.id)}/dry-run`), { text: $("dReply").value });
+  flash($("dMsg"), data.detail || data.message, data.ok, 0);
+  loadLogs();
+});
+
+function sendWarning(data) {
+  return !data.dry_run && data.mode === "live"
+    ? `Onaylarsanız GERÇEK cevap ${data.recipient} adresine gider.`
+    : "Onaylarsanız gerçek bir mesaj gönderilmez.";
+}
+
+$("sendBtn").addEventListener("click", async () => {
+  if (!currentMessage) return;
+  const id = encodeURIComponent(currentMessage.id);
+  if (!sendToken) {
+    const data = await postJson(channelUrl(`/${id}/prepare`), { text: $("dReply").value });
+    if (!data.ok) return flash($("dMsg"), data.message, false, 0);
+    sendToken = data.token;
+    $("sendBtn").textContent = "Eminim, gönder";
+    $("sendBtn").classList.add("armed");
+    flash($("dMsg"), sendWarning(data), undefined, 0);
+    return;
+  }
+  const data = await postJson(channelUrl(`/${id}/send`), { text: $("dReply").value, token: sendToken });
+  disarmSend();
+  flash($("dMsg"), data.detail, data.ok, 0);
+  loadLogs();
+  loadInbox();
+});
+
+$("inboxDryRun").addEventListener("change", async () => {
+  disarmSend();
+  const data = await postJson("/api/settings", { dry_run: $("inboxDryRun").checked });
+  if (!data.ok) {
+    $("inboxDryRun").checked = !$("inboxDryRun").checked;
+    return flash($("dMsg"), data.message, false, 0);
+  }
+  $("dry_run").checked = $("inboxDryRun").checked;
+});
+
+$("refreshInbox").addEventListener("click", loadInbox);
+
+// ---- Webmail asistanı ---------------------------------------------------------
+document.querySelectorAll("#ckMode button").forEach((b) => {
+  b.addEventListener("click", () => {
+    ckMode = b.dataset.value;
+    document.querySelectorAll("#ckMode button").forEach((x) => x.classList.toggle("active", x === b));
+    $("ckTemplateWrap").hidden = ckMode !== "template";
+    $("ckToneWrap").hidden = $("ckLanguageWrap").hidden = ckMode === "template";
+  });
+});
+
+function disarmCompose() {
+  composeToken = null;
+  $("composeSend").textContent = "İki Tıklamayla Onayla ve Gönder";
+  $("composeSend").classList.remove("armed");
+}
+
+function composeFields() {
+  return { to: $("composeTo").value, subject: $("composeSubject").value, text: $("composeText").value };
+}
+
+$("composeBtn").addEventListener("click", () => ($("composeCard").hidden = false));
+$("composeClose").addEventListener("click", () => ($("composeCard").hidden = true));
+["composeTo", "composeSubject", "composeText"].forEach((id) => $(id).addEventListener("input", disarmCompose));
+
+$("composeDraft").addEventListener("click", async () => {
+  const btn = $("composeDraft");
+  btn.disabled = true;
+  disarmCompose();
+  $("composeNote").textContent = "Asistan yazıyor…";
+  try {
+    const d = await postJson("/api/cankaya/compose/draft", {
+      ...composeFields(), instruction: $("composeInstruction").value, tone: $("ckTone").value, language: $("ckLanguage").value,
+    });
+    if (d.text) $("composeText").value = d.text;
+    $("composeNote").textContent = [d.model && `Model: ${d.model}`, d.note].filter(Boolean).join(" · ");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("composeSend").addEventListener("click", async () => {
+  if (!composeToken) {
+    const data = await postJson("/api/cankaya/compose/prepare", composeFields());
+    if (!data.ok) return flash($("composeMsg"), data.message, false, 0);
+    composeToken = data.token;
+    $("composeSend").textContent = "Eminim, gönder";
+    $("composeSend").classList.add("armed");
+    flash($("composeMsg"), sendWarning(data), undefined, 0);
+    return;
+  }
+  const data = await postJson("/api/cankaya/compose/send", { ...composeFields(), token: composeToken });
+  disarmCompose();
+  flash($("composeMsg"), data.detail, data.ok, 0);
+  loadLogs();
+});
+
+$("ckConnect").addEventListener("click", async () => {
+  $("ckMsg").textContent = "Bağlanılıyor…";
+  if (!isDemo) await saveSettings();
+  const data = await postJson("/api/cankaya/connect", { email: $("ck_email").value, password: $("ck_password").value });
+  $("ck_password").value = "";
+  if (!data.ok) return flash($("ckMsg"), data.message, false, 0);
+  closeMessage();
+  await loadChannels();
+  await loadInbox();
+});
+
+$("ckDisconnect").addEventListener("click", async () => {
+  await postJson("/api/cankaya/disconnect");
+  $("ck_email").value = "";
+  closeMessage();
+  await loadChannels();
+  await loadInbox();
+});
+
+async function loadSyllabus() {
+  const data = await (await fetch("/api/cankaya/syllabus")).json();
+  $("syllabusText").value = JSON.stringify(data, null, 2);
+}
+
+$("syllabusSave").addEventListener("click", async () => {
+  const data = await postJson("/api/cankaya/syllabus", { text: $("syllabusText").value });
+  flash($("syllabusMsg"), data.message, data.ok, 0);
+  if (data.ok) loadInbox();
+});
+
+async function loadTemplates() {
+  const { templates } = await (await fetch("/api/cankaya/templates")).json();
+  $("ckTemplate").innerHTML = `<option value="">Şablon seçilmedi</option>` +
+    templates.map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.label)}</option>`).join("");
+}
+
+// ---- başlangıç ----------------------------------------------------------------
+async function init() {
+  providers = await (await fetch("/api/providers")).json();
+  await loadSettings();
+  await loadTemplates();
+  await refreshStatus();
+  await loadRefunds();
+  selectChannel("ebay");
+  setInterval(refreshStatus, 5000);
+  setInterval(() => {
+    const confirming = document.querySelector(".r-approve[data-armed]");
+    if (currentChannel === "ebay" && !confirming) loadRefunds();
+  }, 30000);
+}
+
+init();
+  </script>
 </body>
 </html>

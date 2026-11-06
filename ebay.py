@@ -11,6 +11,7 @@ import urllib.request
 from datetime import datetime, timedelta, timezone
 
 from llm import complete, look_at_image, parse_json
+from rules import detect_injection
 
 # The spec lists apiz.ebay.com as the production host for the Fulfillment API (orders + issue_refund).
 HOSTS = {
@@ -24,7 +25,7 @@ SCOPES = [
 ]
 REFUND_REASONS = ("ITEM_NOT_RECEIVED", "ITEM_NOT_AS_DESCRIBED", "BUYER_CANCEL", "OTHER_ADJUSTMENT")
 MAX_MESSAGE_CHARS = 2000
-CURRENCY_SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$"}
+CURRENCY_SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$", "TRY": "₺"}
 
 _token_cache = {}
 
@@ -307,51 +308,56 @@ def good_faith_problem(storage, order, amount, shop):
     return None
 
 
-def refund_rule_problems(settings, storage, order, reason, evidence=None, shop=None):
-    """Hard, code-enforced checks for an automatic refund. The AI only suggests; these decide."""
-    problems = []
+def refund_rule_checks(settings, storage, order, reason, evidence=None, shop=None):
+    """The four refund rules, each with its list of problems. The AI only suggests; these decide."""
+    checks = {"paid": [], "evidence": [], "shipping": [], "budget": []}
     currency = order.get("currency", "GBP")
     if order.get("already_refunded"):
-        problems.append("Bu siparişe daha önce iade yapılmış")
+        checks["paid"].append("Bu siparişe daha önce iade yapılmış")
     if order.get("payment_status") != "PAID":
-        problems.append(f"Ödeme durumu uygun değil ({order.get('payment_status') or 'bilinmiyor'})")
+        checks["paid"].append(f"Ödeme durumu uygun değil ({order.get('payment_status') or 'bilinmiyor'})")
     try:
         amount = float(order.get("total"))
     except (TypeError, ValueError):
         amount = None
-        problems.append("Sipariş tutarı okunamadı")
+        checks["paid"].append("Sipariş tutarı okunamadı")
 
     evidence = evidence or {}
     if evidence.get("status") == "rejected":
-        problems.append(f"Kanıt alıcı aleyhine: {evidence.get('summary')}")
+        checks["evidence"].append(f"Kanıt alıcı aleyhine: {evidence.get('summary')}")
     elif amount is not None and evidence.get("status") != "verified":
         why = good_faith_problem(storage, order, amount, shop)
         if why:
-            problems.append(f"Kanıt gerekli, çünkü {why}: {evidence.get('summary') or 'kanıt yok'}")
+            checks["evidence"].append(f"Kanıt gerekli, çünkü {why}: {evidence.get('summary') or 'kanıt yok'}")
 
     if reason == "ITEM_NOT_RECEIVED":
         days = order.get("days_since_shipped")
         min_days = int(settings.get("refund_min_days_after_shipping") or 0)
         if days is None:
-            problems.append("Kargo tarihi bilinmiyor")
+            checks["shipping"].append("Kargo tarihi bilinmiyor")
         elif days < min_days:
-            problems.append(f"Kargodan bu yana {days} gün geçmiş (en az {min_days} gün gerekli)")
+            checks["shipping"].append(f"Kargodan bu yana {days} gün geçmiş (en az {min_days} gün gerekli)")
 
     percent = float(settings.get("refund_volume_percent") or 0)
     sales_30d = (shop or {}).get("sales_30d")
     if sales_30d is None:
-        problems.append("Son 30 günlük satış hacmi okunamadı")
+        checks["budget"].append("Son 30 günlük satış hacmi okunamadı")
     elif amount is not None:
         budget = sales_30d * percent / 100
         used = storage.auto_refunded_amount_since(30)
         if used + amount > budget:
-            problems.append(
+            checks["budget"].append(
                 f"Otomatik iade bütçesi yetmiyor: son 30 günün satışı {format_money(sales_30d, currency)}, "
                 f"%{percent:g} bütçe {format_money(budget, currency)}, kullanılan {format_money(used, currency)}"
             )
     if storage.count_auto_refunds_today() >= int(settings.get("refund_daily_limit") or 0):
-        problems.append("Günlük otomatik iade sınırı doldu")
-    return problems
+        checks["budget"].append("Günlük otomatik iade sınırı doldu")
+    return checks
+
+
+def refund_rule_problems(settings, storage, order, reason, evidence=None, shop=None):
+    checks = refund_rule_checks(settings, storage, order, reason, evidence, shop)
+    return [problem for problems in checks.values() for problem in problems]
 
 
 # ---- evidence -----------------------------------------------------------------
@@ -625,6 +631,11 @@ class EbayProcessor:
             raise RuntimeError("Yapay zeka cevabı ayrıştırılamadı")
         if decision.get("reason"):
             notes.insert(0, str(decision["reason"]))
+        injection = detect_injection(latest.get("messageBody"))
+        if injection:
+            # Code decides: a manipulation attempt can never lead to a refund, whatever the model said.
+            decision["refund"] = {"recommend": False}
+            notes.append(f"Prompt injection engellendi ({', '.join(injection)}); iade önerisi yok sayıldı")
 
         if not decision.get("should_reply"):
             self._log(buyer, conv, latest, status="skipped", model=model, reason=" · ".join(notes))

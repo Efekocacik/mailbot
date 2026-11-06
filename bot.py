@@ -21,6 +21,7 @@ class EmailBot:
         # "Check now" and the background loop must never process the same messages concurrently.
         self._check_lock = threading.Lock()
         self._status = {"running": False, "last_check": None, "last_error": None}
+        self.channels = []  # adapters with automatic replies; app.py fills this in
 
     # ---- status -----------------------------------------------------
     def get_status(self):
@@ -35,6 +36,8 @@ class EmailBot:
     def _config_error(self, settings):
         if settings.get("source") == "ebay":
             error = missing_ebay_config(settings)
+            if any(a.live and settings.get(f"{a.key}_auto_reply") for a in self.channels):
+                error = None
         elif not settings.get("email") or not settings.get("app_password"):
             error = "Önce e-posta adresini ve uygulama şifresini kaydedin."
         else:
@@ -138,9 +141,12 @@ class EmailBot:
         with self._check_lock:
             settings = self.storage.get_settings()
             self._set_status(last_check=time.strftime("%Y-%m-%d %H:%M:%S"))
-            if settings.get("source") == "ebay":
-                return EbayProcessor(self.storage, settings).check()
-            return self._check_imap(settings)
+            processed = sum(adapter.process_new() for adapter in self.channels)
+            if settings.get("source") != "ebay":
+                return processed + self._check_imap(settings)
+            if not missing_ebay_config(settings):
+                processed += EbayProcessor(self.storage, settings).check()
+            return processed
 
     def _check_imap(self, settings):
         seen_ids = self.storage.get_seen_ids()

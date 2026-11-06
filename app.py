@@ -1,50 +1,83 @@
-from flask import Flask, jsonify, render_template, request
+import hashlib
+import os
+import re
+import secrets
+import time
+from urllib.parse import urlparse
 
-from bot import EmailBot
-from ebay import (
+import uvicorn
+from dotenv import load_dotenv
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+load_dotenv()
+
+from adapters import ACADEMIC_TEMPLATES, MarketplaceError, build_adapters  # noqa: E402
+from bot import EmailBot  # noqa: E402
+from ebay import (  # noqa: E402
     REFUND_REASONS, EbayProcessor, approve_refund, build_prompts, gather_evidence, missing_ebay_config,
     refund_rule_problems, reject_refund,
 )
-from ebay import test_connection as ebay_test_connection
-from llm import PROVIDERS, complete, generate_reply, missing_config, ollama_models, parse_json
-from storage import DEMO_MODE, PROVIDER_PRESETS, Storage
-import demo
+from ebay import test_connection as ebay_test_connection  # noqa: E402
+from llm import PROVIDERS, complete, generate_reply, missing_config, ollama_models, parse_json  # noqa: E402
+from storage import DEMO_MODE, PROVIDER_PRESETS, Storage  # noqa: E402
+import demo  # noqa: E402
+import proof  # noqa: E402
 
-# Vercel serves /static/* from public/static on its CDN; Flask serves the same folder locally.
-app = Flask(__name__, static_folder="public/static", static_url_path="/static")
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+CONFIRM_SECONDS = 300
+DEMO_ALLOWED_POST = re.compile(r"^/api/channels/[^/]+/(proof|messages/[^/]+/(draft|dry-run|summary))$")
+EMAIL_ADDRESS = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+app = FastAPI(title="Mail Bot")
+# Vercel serves /static/* from public/static on its CDN; this mount serves the same folder locally.
+app.mount("/static", StaticFiles(directory=os.path.join(BASE_DIR, "public", "static"), check_dir=False), name="static")
 storage = Storage()
 bot = EmailBot(storage)
+adapters = build_adapters(storage)
+bot.channels = [a for key, a in adapters.items() if key in ("trendyol", "hepsiburada", "amazon")]
+confirmations = {}
 if DEMO_MODE:
     demo.seed(storage)
+proof.seed(storage)
 
 
-@app.before_request
-def demo_guard():
-    """In the hosted demo nothing is saved, sent or refunded; the AI test shows our recorded local run."""
-    if not DEMO_MODE:
+def _refusal(request):
+    """Why this POST may not run, or None. In the hosted demo nothing is saved, sent or refunded."""
+    origin = request.headers.get("origin")
+    if origin and urlparse(origin).netloc != request.headers.get("host"):
+        return {"ok": False, "message": "Başka bir siteden gelen istek reddedildi."}
+    if not DEMO_MODE or request.url.path == "/api/test-llm" or DEMO_ALLOWED_POST.match(request.url.path):
         return None
-    if request.path == "/api/ollama/models":
-        return jsonify({"ok": True, "demo": True, "models": [], "message": demo.DEMO_MESSAGE})
-    if request.method != "POST":
-        return None
-    if request.path == "/api/test-llm":
-        return jsonify({"ok": True, **demo.TEST_RESULT})
-    return jsonify({"ok": False, "message": demo.DEMO_MESSAGE})
+    return {"ok": False, "message": demo.DEMO_MESSAGE}
 
 
-@app.route("/")
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    if DEMO_MODE and request.url.path == "/api/ollama/models":
+        return JSONResponse({"ok": True, "demo": True, "models": [], "message": demo.DEMO_MESSAGE})
+    if request.method == "POST":
+        refusal = _refusal(request)
+        if refusal:
+            return JSONResponse(refusal)
+        if DEMO_MODE and request.url.path == "/api/test-llm":
+            return JSONResponse({"ok": True, **demo.TEST_RESULT})
+    return await call_next(request)
+
+
+@app.get("/")
 def index():
-    return render_template("index.html")
+    return FileResponse(os.path.join(BASE_DIR, "templates", "index.html"), media_type="text/html")
 
 
-@app.route("/api/settings", methods=["GET"])
+@app.get("/api/settings")
 def get_settings():
-    return jsonify(storage.get_public_settings())
+    return storage.get_public_settings()
 
 
-@app.route("/api/settings", methods=["POST"])
-def save_settings():
-    data = request.get_json(force=True) or {}
+@app.post("/api/settings")
+def save_settings(data: dict = Body(default={})):
     provider = data.get("provider")
     if provider and provider != "custom" and provider in PROVIDER_PRESETS:
         data.update(PROVIDER_PRESETS[provider])
@@ -60,50 +93,250 @@ def save_settings():
             except (TypeError, ValueError):
                 data.pop(field)
     storage.update_settings(data)
-    return jsonify({"ok": True, "settings": storage.get_public_settings()})
+    return {"ok": True, "settings": storage.get_public_settings()}
 
 
-@app.route("/api/status")
+@app.get("/api/status")
 def status():
-    return jsonify({**bot.get_status(), "demo": DEMO_MODE, "demo_message": demo.DEMO_MESSAGE if DEMO_MODE else ""})
+    return {**bot.get_status(), "demo": DEMO_MODE, "demo_message": demo.DEMO_MESSAGE if DEMO_MODE else ""}
 
 
-@app.route("/api/start", methods=["POST"])
+@app.post("/api/start")
 def start():
     ok, message = bot.start()
-    return jsonify({"ok": ok, "message": message, "status": bot.get_status()})
+    return {"ok": ok, "message": message, "status": bot.get_status()}
 
 
-@app.route("/api/stop", methods=["POST"])
+@app.post("/api/stop")
 def stop():
     ok, message = bot.stop()
-    return jsonify({"ok": ok, "message": message, "status": bot.get_status()})
+    return {"ok": ok, "message": message, "status": bot.get_status()}
 
 
-@app.route("/api/check-now", methods=["POST"])
+@app.post("/api/check-now")
 def check_now():
     ok, message = bot.check_now()
-    return jsonify({"ok": ok, "message": message, "status": bot.get_status()})
+    return {"ok": ok, "message": message, "status": bot.get_status()}
 
 
-@app.route("/api/logs")
-def logs():
-    return jsonify(storage.get_logs())
+@app.get("/api/logs")
+def logs(channel: str = ""):
+    return storage.get_logs(channel=channel or None)
 
 
-@app.route("/api/providers")
+@app.get("/api/providers")
 def providers():
-    return jsonify(PROVIDERS)
+    return PROVIDERS
 
 
-@app.route("/api/ollama/models")
+@app.get("/api/ollama/models")
 def ollama_installed_models():
     try:
-        return jsonify({"ok": True, "models": ollama_models(storage.get_settings())})
+        return {"ok": True, "models": ollama_models(storage.get_settings())}
     except Exception as e:
-        return jsonify({"ok": False, "models": [], "message": str(e)})
+        return {"ok": False, "models": [], "message": str(e)}
 
 
+# ---- channels --------------------------------------------------------------------
+def _adapter(channel):
+    if channel not in adapters:
+        raise HTTPException(404, "Bilinmeyen kanal")
+    return adapters[channel]
+
+
+def _message(channel, message_id):
+    adapter = _adapter(channel)
+    message = adapter.get_message(message_id)
+    if not message:
+        raise HTTPException(404, "Mesaj bulunamadı")
+    return adapter, message
+
+
+def _answer_key(channel, message_id):
+    return f"{channel}:{message_id}"
+
+
+def _log_reply(adapter, message, text, result, model=""):
+    storage.add_log({
+        "channel": adapter.key, "from": message.sender, "subject": message.subject, "snippet": message.body[:200],
+        "reply_text": text, "status": result.status if result.ok else "error", "reason": result.detail, "model": model,
+    })
+
+
+@app.get("/api/channels")
+def channels():
+    return {"channels": [a.status() for a in adapters.values()]}
+
+
+@app.get("/api/channels/{channel}/messages")
+def channel_messages(channel: str):
+    adapter = _adapter(channel)
+    messages = adapter.fetch_unread_messages()
+    seen = storage.get_seen_ids()
+    return {
+        "status": adapter.status(),
+        "messages": [{**m.to_dict(), "answered": _answer_key(channel, m.id) in seen} for m in messages],
+    }
+
+
+@app.get("/api/channels/{channel}/messages/{message_id}")
+def channel_message(channel: str, message_id: str):
+    adapter, message = _message(channel, message_id)
+    context = adapter.fetch_context(message_id)
+    rules = adapter.evaluate_rules(message, context)
+    return {"message": message.to_dict(), "context": context.to_dict(), "rules": rules.to_dict()}
+
+
+@app.post("/api/channels/{channel}/messages/{message_id}/draft")
+def channel_draft(channel: str, message_id: str, data: dict = Body(default={})):
+    adapter, message = _message(channel, message_id)
+    context = adapter.fetch_context(message_id)
+    return {"ok": True, **adapter.draft(message, context, data.get("mode", "auto"), data.get("template_id", ""),
+                                        tone=data.get("tone", ""), language=data.get("language", ""))}
+
+
+@app.post("/api/channels/{channel}/messages/{message_id}/summary")
+def channel_summary(channel: str, message_id: str):
+    adapter, message = _message(channel, message_id)
+    if channel != "cankaya":
+        raise HTTPException(404, "Özet yalnızca Webmail için var")
+    return {"ok": True, **adapter.summarize(message)}
+
+
+@app.post("/api/channels/{channel}/messages/{message_id}/dry-run")
+def channel_dry_run(channel: str, message_id: str, data: dict = Body(default={})):
+    adapter, message = _message(channel, message_id)
+    text = str(data.get("text") or "").strip()
+    if not text:
+        return {"ok": False, "message": "Önce bir cevap metni oluşturun."}
+    result = adapter.send_reply(message_id, text, dry_run=True)
+    _log_reply(adapter, message, text, result)
+    return result.to_dict()
+
+
+def _digest(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+@app.post("/api/channels/{channel}/messages/{message_id}/prepare")
+def channel_prepare(channel: str, message_id: str, data: dict = Body(default={})):
+    """First click: shows what will happen. The token is bound to this exact text and works once."""
+    adapter, message = _message(channel, message_id)
+    text = str(data.get("text") or "").strip()
+    if not text:
+        return {"ok": False, "message": "Önce bir cevap metni oluşturun."}
+    if message.no_response_needed:
+        return {"ok": False, "message": "Bu mesaj cevap gerektirmiyor (No response needed)."}
+    if not message.can_reply:
+        return {"ok": False, "message": "Bu talebe API üzerinden cevap verilemiyor: satıcı panelinden işlem yapın."}
+    if _answer_key(channel, message_id) in storage.get_seen_ids():
+        return {"ok": False, "message": "Bu mesaja zaten cevap verildi."}
+    token = secrets.token_urlsafe(24)
+    confirmations[token] = (channel, message_id, _digest(text), time.time() + CONFIRM_SECONDS)
+    return {"ok": True, "token": token, "dry_run": bool(storage.get_settings().get("dry_run")),
+            "mode": adapter.status()["mode"], "recipient": message.sender}
+
+
+@app.post("/api/channels/{channel}/messages/{message_id}/send")
+def channel_send(channel: str, message_id: str, data: dict = Body(default={})):
+    """Second click: the only route that can send a reply from the dashboard."""
+    adapter, message = _message(channel, message_id)
+    text = str(data.get("text") or "").strip()
+    pending = confirmations.pop(str(data.get("token") or ""), None)
+    if not pending or pending[:3] != (channel, message_id, _digest(text)) or pending[3] < time.time():
+        return {"ok": False, "status": "failed", "detail": "Onay geçersiz: metin değişti veya süre doldu, tekrar onaylayın."}
+    if _answer_key(channel, message_id) in storage.get_seen_ids():
+        return {"ok": False, "status": "failed", "detail": "Bu mesaja zaten cevap verildi."}
+    result = adapter.send_reply(message_id, text, dry_run=bool(storage.get_settings().get("dry_run")))
+    _log_reply(adapter, message, text, result)
+    if result.status == "sent":
+        storage.add_seen_id(_answer_key(channel, message_id))
+    return result.to_dict()
+
+
+@app.post("/api/channels/{channel}/test")
+def channel_test(channel: str):
+    """Talks to the real service with the saved keys."""
+    adapter = _adapter(channel)
+    if channel != "cankaya" and not adapter.live:
+        return {"ok": False, "message": f"Önce şunları kaydedin: {', '.join(adapter.missing())}."}
+    try:
+        return {"ok": True, "message": adapter.test_connection()}
+    except (MarketplaceError, ConnectionError, RuntimeError) as e:
+        return {"ok": False, "message": str(e)}
+
+
+@app.post("/api/channels/{channel}/proof")
+def channel_proof(channel: str):
+    _adapter(channel)
+    return proof.run(channel, storage)
+
+
+@app.get("/api/cankaya/templates")
+def cankaya_templates():
+    return {"templates": [{"id": key, "label": t["label"]} for key, t in ACADEMIC_TEMPLATES.items()]}
+
+
+@app.post("/api/cankaya/connect")
+def cankaya_connect(data: dict = Body(default={})):
+    return {"ok": True, "status": adapters["cankaya"].connect(str(data.get("email") or ""), str(data.get("password") or ""))}
+
+
+@app.post("/api/cankaya/disconnect")
+def cankaya_disconnect():
+    return {"ok": True, "status": adapters["cankaya"].disconnect()}
+
+
+@app.get("/api/cankaya/syllabus")
+def cankaya_syllabus():
+    return adapters["cankaya"].load_syllabus()
+
+
+@app.post("/api/cankaya/syllabus")
+def cankaya_save_syllabus(data: dict = Body(default={})):
+    error = adapters["cankaya"].save_syllabus(str(data.get("text") or ""))
+    return {"ok": not error, "message": error or "İzlence kaydedildi."}
+
+
+def _compose_fields(data):
+    return str(data.get("to") or "").strip(), str(data.get("subject") or "").strip(), str(data.get("text") or "").strip()
+
+
+@app.post("/api/cankaya/compose/draft")
+def compose_draft(data: dict = Body(default={})):
+    instruction = str(data.get("instruction") or "").strip()
+    if not instruction:
+        return {"ok": False, "note": "Önce ne yazmak istediğinizi anlatın."}
+    to, subject, _ = _compose_fields(data)
+    return {"ok": True, **adapters["cankaya"].compose(to, subject, instruction, data.get("tone", ""), data.get("language", ""))}
+
+
+@app.post("/api/cankaya/compose/prepare")
+def compose_prepare(data: dict = Body(default={})):
+    to, subject, text = _compose_fields(data)
+    if not EMAIL_ADDRESS.match(to) or not subject or not text:
+        return {"ok": False, "message": "Geçerli bir alıcı, konu ve metin gerekli."}
+    token = secrets.token_urlsafe(24)
+    confirmations[token] = ("cankaya", "compose", _digest(f"{to}\n{subject}\n{text}"), time.time() + CONFIRM_SECONDS)
+    return {"ok": True, "token": token, "dry_run": bool(storage.get_settings().get("dry_run")),
+            "mode": adapters["cankaya"].status()["mode"], "recipient": to}
+
+
+@app.post("/api/cankaya/compose/send")
+def compose_send(data: dict = Body(default={})):
+    to, subject, text = _compose_fields(data)
+    pending = confirmations.pop(str(data.get("token") or ""), None)
+    expected = ("cankaya", "compose", _digest(f"{to}\n{subject}\n{text}"))
+    if not pending or pending[:3] != expected or pending[3] < time.time():
+        return {"ok": False, "status": "failed", "detail": "Onay geçersiz: metin değişti veya süre doldu, tekrar onaylayın."}
+    adapter = adapters["cankaya"]
+    result = adapter.send_new(to, subject, text, dry_run=bool(storage.get_settings().get("dry_run")))
+    storage.add_log({"channel": "cankaya", "from": to, "subject": subject, "snippet": "", "reply_text": text,
+                     "status": result.status if result.ok else "error", "reason": result.detail, "model": ""})
+    return result.to_dict()
+
+
+# ---- AI test, eBay test, refunds ---------------------------------------------------
 SAMPLE_EMAIL = {
     "sender": "ayse.yilmaz@example.com",
     "subject": "Toplantı zamanı hakkında",
@@ -161,12 +394,12 @@ def _test_ebay_llm(settings):
     }
 
 
-@app.route("/api/test-llm", methods=["POST"])
+@app.post("/api/test-llm")
 def test_llm():
     settings = storage.get_settings()
     error = missing_config(settings)
     if error:
-        return jsonify({"ok": False, "message": error})
+        return {"ok": False, "message": error}
     try:
         if settings.get("source") == "ebay":
             sample = {"sender": f"{SAMPLE_EBAY_BUYER} (örnek eBay alıcısı, sipariş 14 gün önce kargolandı)",
@@ -176,38 +409,38 @@ def test_llm():
             sample = SAMPLE_EMAIL
             decision = generate_reply(settings, **SAMPLE_EMAIL)
     except Exception as e:
-        return jsonify({"ok": False, "message": str(e)})
-    return jsonify({"ok": True, "sample": sample, "decision": decision})
+        return {"ok": False, "message": str(e)}
+    return {"ok": True, "sample": sample, "decision": decision}
 
 
-@app.route("/api/ebay/test", methods=["POST"])
+@app.post("/api/ebay/test")
 def ebay_test():
     settings = storage.get_settings()
     error = missing_ebay_config(settings)
     if error:
-        return jsonify({"ok": False, "message": error})
+        return {"ok": False, "message": error}
     try:
-        return jsonify({"ok": True, "message": ebay_test_connection(settings)})
+        return {"ok": True, "message": ebay_test_connection(settings)}
     except Exception as e:
-        return jsonify({"ok": False, "message": str(e)})
+        return {"ok": False, "message": str(e)}
 
 
-@app.route("/api/refunds")
+@app.get("/api/refunds")
 def refunds():
-    return jsonify(storage.get_refunds())
+    return storage.get_refunds()
 
 
-@app.route("/api/refunds/<refund_id>/approve", methods=["POST"])
-def refund_approve(refund_id):
+@app.post("/api/refunds/{refund_id}/approve")
+def refund_approve(refund_id: str):
     ok, message = approve_refund(storage, storage.get_settings(), refund_id)
-    return jsonify({"ok": ok, "message": message})
+    return {"ok": ok, "message": message}
 
 
-@app.route("/api/refunds/<refund_id>/reject", methods=["POST"])
-def refund_reject(refund_id):
+@app.post("/api/refunds/{refund_id}/reject")
+def refund_reject(refund_id: str):
     ok, message = reject_refund(storage, refund_id)
-    return jsonify({"ok": ok, "message": message})
+    return {"ok": ok, "message": message}
 
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5050)
+    uvicorn.run(app, host="127.0.0.1", port=5050)

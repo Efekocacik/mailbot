@@ -1,0 +1,239 @@
+"""HTTP clients for the Trendyol, Hepsiburada and Amazon seller APIs.
+
+Endpoints follow the sellers' official docs (checked November 2026): developers.trendyol.com,
+developers.hepsiburada.com and the Amazon SP-API models. Each client takes an optional httpx transport,
+which is how proof.py and the tests run this same code against a fake server.
+"""
+import statistics
+import time
+from datetime import datetime, timedelta, timezone
+
+import httpx
+
+TIMEOUT = 30
+TRENDYOL_HOSTS = {"production": "https://apigw.trendyol.com/integration",
+                  "stage": "https://stageapigw.trendyol.com/integration"}
+HEPSIBURADA_HOSTS = {
+    "production": {"questions": "https://api-asktoseller-merchant.hepsiburada.com", "orders": "https://oms-external.hepsiburada.com"},
+    "sit": {"questions": "https://api-asktoseller-merchant-sit.hepsiburada.com", "orders": "https://oms-external-sit.hepsiburada.com"},
+}
+AMAZON_HOSTS = {"eu": "https://sellingpartnerapi-eu.amazon.com", "na": "https://sellingpartnerapi-na.amazon.com",
+                "fe": "https://sellingpartnerapi-fe.amazon.com"}
+AMAZON_TOKEN_URL = "https://api.amazon.com/auth/o2/token"
+AMAZON_ORDERS = "/orders/2026-01-01/orders"
+TRENDYOL_MIN_ANSWER, MAX_ANSWER = 10, 2000
+SHOP_WINDOW_DAYS = 30
+
+
+class MarketplaceError(RuntimeError):
+    pass
+
+
+class ApiClient:
+    def __init__(self, settings, transport=None):
+        self.settings = settings
+        self.transport = transport
+
+    def _field(self, name):
+        return str(self.settings.get(name) or "").strip()
+
+    def _call(self, method, url, context, **kwargs):
+        try:
+            with httpx.Client(transport=self.transport, timeout=TIMEOUT) as http:
+                response = http.request(method, url, **kwargs)
+        except httpx.HTTPError as e:
+            raise MarketplaceError(f"{context}: bağlantı kurulamadı ({type(e).__name__})") from None
+        if response.status_code >= 400:
+            raise MarketplaceError(f"{context} (HTTP {response.status_code}): {response.text[:300]}")
+        try:
+            return response.json() if response.content else {}
+        except ValueError:
+            return {"text": response.text}
+
+
+def _rows(data):
+    """Hepsiburada's docs do not show the list envelope, so accept a bare list or the usual wrappers."""
+    if isinstance(data, list):
+        return data
+    return next((data[key] for key in ("data", "items", "content", "issues", "claims") if isinstance(data.get(key), list)), [])
+
+
+def parse_date(value):
+    """Datetime from an ISO string or a Trendyol millisecond timestamp."""
+    if not value:
+        return None
+    try:
+        if isinstance(value, (int, float)):
+            return datetime.fromtimestamp(value / 1000, timezone.utc)
+        parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+    except (ValueError, OSError):
+        return None
+
+
+def _shipped(value):
+    shipped = parse_date(value)
+    if not shipped:
+        return {"shipped_date": "", "days_since_shipped": None}
+    return {"shipped_date": shipped.date().isoformat(), "days_since_shipped": (datetime.now(timezone.utc) - shipped).days}
+
+
+def _order(order_id, buyer, name, items, total, currency, status, tracking, carrier, shipped):
+    """The same shape eBay's summarize_order returns, so the refund rules and templates work unchanged."""
+    return {"order_id": str(order_id), "buyer_username": buyer, "buyer_full_name": name, "items": items, "total": total,
+            "currency": currency, "payment_status": "PAID", "fulfillment_status": status, "tracking_number": tracking,
+            "carrier": carrier, "already_refunded": False, **_shipped(shipped)}
+
+
+def shop_from(totals):
+    """Same two figures as ebay.shop_stats; None when the API gave no amounts, which makes the rules ask for evidence."""
+    totals = [t for t in totals if t > 0]
+    return {"sales_30d": sum(totals), "typical_order": statistics.median(totals)} if totals else None
+
+
+# ---- Trendyol --------------------------------------------------------------------
+class TrendyolClient(ApiClient):
+    def __init__(self, settings, transport=None):
+        super().__init__(settings, transport)
+        self.base = TRENDYOL_HOSTS.get(settings.get("trendyol_env"), TRENDYOL_HOSTS["production"])
+        self.seller = self._field("trendyol_seller_id")
+
+    def _api(self, method, path, context, **kwargs):
+        headers = {"User-Agent": f"{self.seller} - SelfIntegration",
+                   "storeFrontCode": self._field("trendyol_storefront") or "TR"}
+        auth = (self._field("trendyol_api_key"), self._field("trendyol_api_secret"))
+        return self._call(method, self.base + path, context, auth=auth, headers=headers, **kwargs)
+
+    def questions(self):
+        data = self._api("GET", f"/qna/sellers/{self.seller}/questions/filter", "Trendyol soruları okunamadı", params={
+            "status": "WAITING_FOR_ANSWER", "size": 50, "page": 0, "orderByField": "CreatedDate", "orderByDirection": "DESC"})
+        return data.get("content") or []
+
+    def answer(self, question_id, text):
+        return self._api("POST", f"/qna/sellers/{self.seller}/questions/{question_id}/answers", "Trendyol cevabı gönderilemedi",
+                         json={"text": text[:MAX_ANSWER]})
+
+    def claims(self):
+        data = self._api("GET", f"/order/sellers/{self.seller}/claims", "Trendyol iade talepleri okunamadı",
+                         params={"claimItemStatus": "WaitingInAction", "size": 50, "page": 0})
+        return data.get("content") or []
+
+    def order(self, order_number):
+        data = self._api("GET", f"/order/sellers/{self.seller}/orders", "Trendyol siparişi okunamadı",
+                         params={"orderNumber": order_number, "size": 1})
+        rows = data.get("content") or []
+        return self.summarize(rows[0]) if rows else None
+
+    def shop(self):
+        start = datetime.now(timezone.utc) - timedelta(days=SHOP_WINDOW_DAYS)
+        data = self._api("GET", f"/order/sellers/{self.seller}/orders", "Trendyol satışları okunamadı", params={
+            "startDate": int(start.timestamp() * 1000), "size": 200, "page": 0})
+        return shop_from(float(o.get("totalPrice") or 0) for o in data.get("content") or [])
+
+    @staticmethod
+    def summarize(raw):
+        name = f"{raw.get('customerFirstName') or ''} {raw.get('customerLastName') or ''}".strip()
+        return _order(raw.get("orderNumber"), name, name, [line.get("productName", "") for line in raw.get("lines") or []],
+                      raw.get("totalPrice"), raw.get("currencyCode") or "TRY", raw.get("status", ""),
+                      raw.get("cargoTrackingNumber") or "", raw.get("cargoProviderName") or "", raw.get("originShipmentDate"))
+
+
+# ---- Hepsiburada -----------------------------------------------------------------
+class HepsiburadaClient(ApiClient):
+    def __init__(self, settings, transport=None):
+        super().__init__(settings, transport)
+        self.hosts = HEPSIBURADA_HOSTS.get(settings.get("hepsiburada_env"), HEPSIBURADA_HOSTS["production"])
+        self.merchant = self._field("hepsiburada_merchant_id")
+
+    def _api(self, method, host, path, context, **kwargs):
+        headers = {"User-Agent": self._field("hepsiburada_user_agent"), "merchantId": self.merchant}
+        auth = (self._field("hepsiburada_username") or self.merchant, self._field("hepsiburada_password"))
+        return self._call(method, self.hosts[host] + path, context, auth=auth, headers=headers, **kwargs)
+
+    def questions(self):
+        return _rows(self._api("GET", "questions", "/api/v1.0/issues", "Hepsiburada soruları okunamadı", params={
+            "status": 1, "page": 1, "size": 50, "sortBy": 0, "desc": "true"}))
+
+    def answer(self, number, text):
+        # The endpoint is multipart/form-data; (None, text) sends a plain field with no file.
+        return self._api("POST", "questions", f"/api/v1.0/issues/{number}/answer", "Hepsiburada cevabı gönderilemedi",
+                         files={"Answer": (None, text[:MAX_ANSWER])})
+
+    def claims(self):
+        begin = (datetime.now() - timedelta(days=14)).strftime("%Y-%m-%d %H:%M")
+        return _rows(self._api("GET", "orders", f"/claims/merchantId/{self.merchant}", "Hepsiburada talepleri okunamadı",
+                               params={"beginDate": begin, "offset": 0, "limit": 50}))
+
+    def order(self, order_number):
+        raw = self._api("GET", "orders", f"/orders/merchantid/{self.merchant}/ordernumber/{order_number}",
+                        "Hepsiburada siparişi okunamadı")
+        return self.summarize(raw, order_number) if raw else None
+
+    @staticmethod
+    def summarize(raw, order_number):
+        # The response schema is not published on the portal, so these names need a check against a real order.
+        items = raw.get("items") or []
+        first = items[0] if items else {}
+        price = raw.get("totalPrice") or first.get("totalPrice") or {}
+        customer = raw.get("customer") or {}
+        name = customer.get("name") or raw.get("customerName") or ""
+        return _order(order_number, name, name, [i.get("productName") or i.get("name") or "" for i in items],
+                      price.get("amount"), price.get("currency") or "TRY", raw.get("status") or first.get("status") or "",
+                      first.get("cargoTrackingNumber") or first.get("trackingNumber") or "",
+                      first.get("cargoCompany") or "", first.get("shippedDate") or raw.get("shippedDate"))
+
+
+# ---- Amazon ------------------------------------------------------------------------
+_lwa_tokens = {}
+
+
+class AmazonClient(ApiClient):
+    """SP-API has no way to read buyer messages, so this client only supplies order details; the adapter
+    reads and answers buyers through the seller's mailbox, the same relay Seller Central uses."""
+
+    def __init__(self, settings, transport=None):
+        super().__init__(settings, transport)
+        self.host = AMAZON_HOSTS.get(settings.get("amazon_region"), AMAZON_HOSTS["eu"])
+        self.marketplace = self._field("amazon_marketplace_id")
+
+    def _token(self):
+        refresh = self._field("amazon_refresh_token")
+        cached = _lwa_tokens.get(refresh)
+        if cached and cached[1] > time.time() + 60 and not self.transport:
+            return cached[0]
+        data = self._call("POST", AMAZON_TOKEN_URL, "Amazon girişi başarısız", data={
+            "grant_type": "refresh_token", "refresh_token": refresh,
+            "client_id": self._field("amazon_lwa_client_id"), "client_secret": self._field("amazon_lwa_client_secret")})
+        token = data.get("access_token")
+        if not token:
+            raise MarketplaceError("Amazon girişi başarısız: erişim anahtarı dönmedi")
+        if not self.transport:
+            _lwa_tokens[refresh] = (token, time.time() + int(data.get("expires_in", 3600)))
+        return token
+
+    def _api(self, path, context, params):
+        return self._call("GET", self.host + path, context, params=params,
+                          headers={"x-amz-access-token": self._token(), "Accept": "application/json"})
+
+    def order(self, order_id):
+        data = self._api(f"{AMAZON_ORDERS}/{order_id}", "Amazon siparişi okunamadı",
+                         {"includedData": "BUYER,PROCEEDS,FULFILLMENT,PACKAGES"})
+        raw = data.get("order") or data
+        return self.summarize(raw) if raw.get("orderId") else None
+
+    def shop(self):
+        start = (datetime.now(timezone.utc) - timedelta(days=SHOP_WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        data = self._api(AMAZON_ORDERS, "Amazon satışları okunamadı", {
+            "createdAfter": start, "marketplaceIds": self.marketplace, "includedData": "PROCEEDS", "maxResultsPerPage": 100})
+        return shop_from(float(((o.get("proceeds") or {}).get("grandTotal") or {}).get("amount") or 0)
+                         for o in data.get("orders") or [])
+
+    @staticmethod
+    def summarize(raw):
+        total = (raw.get("proceeds") or {}).get("grandTotal") or {}
+        package = next(iter(raw.get("packages") or []), {})
+        name = (raw.get("buyer") or {}).get("buyerName") or ""
+        items = [(i.get("product") or {}).get("title") or "" for i in raw.get("orderItems") or []]
+        return _order(raw.get("orderId"), name, name, items, total.get("amount"), total.get("currencyCode") or "",
+                      (raw.get("fulfillment") or {}).get("fulfillmentStatus") or "", package.get("trackingNumber") or "",
+                      package.get("carrier") or "", package.get("shipTime"))

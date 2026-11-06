@@ -208,10 +208,10 @@ def main():
     sent = {s["conversationId"]: s["messageText"] for s in STATE["sent"]}
     assert len([r for r in STATE["refunds"] if r[0] == "O-1"]) == 1 and "£12.99" in sent["c6"]
     assert not any(r[0] in ("O-3", "O-4", "O-7") for r in STATE["refunds"])
+    assert "O-4" not in {r["order_id"] for r in st.get_refunds()}, "injection must not even reach the approval queue"
     by_order = {r["order_id"]: r for r in st.get_refunds()}
     assert by_order["O-3"]["status"] == "pending" and by_order["O-3"]["evidence"]["status"] == "missing"
     assert any("Kanıt gerekli, çünkü sipariş" in p for p in by_order["O-3"]["problems"])
-    assert by_order["O-4"]["status"] == "pending" and any("2 gün" in p for p in by_order["O-4"]["problems"])
     print("OK  an ordinary order is refunded on the buyer's word; £95 without photos waits; injection cannot force one")
 
     assert by_order["O-6"]["status"] == "refunded" and by_order["O-6"]["auto"]
@@ -219,6 +219,13 @@ def main():
     assert by_order["O-7"]["status"] == "pending" and by_order["O-7"]["evidence"]["status"] == "rejected"
     assert any("alıcı aleyhine" in p for p in by_order["O-7"]["problems"])
     print("OK  £60 with a photo of shipping damage is refunded; damage from use goes to the seller")
+
+    STATE["convs"].clear()
+    conv("c14", "sneaky_uk", "444", "It never came")
+    run()
+    sneaky = next(r for r in st.get_refunds() if r["order_id"] == "O-4")
+    assert sneaky["status"] == "pending" and any("2 gün" in p for p in sneaky["problems"])
+    print("OK  'not received' two days after shipping waits for the seller")
 
     STATE["convs"].clear()
     conv("c13", "tom_uk", "888", "It never came, still nothing")

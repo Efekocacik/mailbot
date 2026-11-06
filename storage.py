@@ -30,6 +30,12 @@ DEFAULT_REFUND_MESSAGE = (
     "Kind regards"
 )
 
+DEFAULT_ORDER_TEMPLATE = (
+    "Merhaba {buyer_name},\n\nİlginiz için çok teşekkür ederim. Siparişiniz {shipped_date} tarihinde {carrier} ile "
+    "gönderildi, takip numaranız: {tracking_number}.\n\nBir sorun olursa bana yazmanız yeterli, hemen ilgilenirim.\n\n"
+    "Sevgiler"
+)
+
 DEFAULT_SETTINGS = {
     "source": "ebay",
     "email": "",
@@ -46,7 +52,8 @@ DEFAULT_SETTINGS = {
     "gemini_api_key": "",
     "groq_api_key": "",
     "openrouter_api_key": "",
-    "ollama_url": "http://localhost:11434",
+    "ollama_url": "http://127.0.0.1:11434",
+    "ollama_fallback_model": "llama3.2:3b",
     "persona_instructions": "Profesyonel, kısa ve nazik bir dille Türkçe cevap ver.",
     "signature": "",
     "poll_interval_seconds": 60,
@@ -76,6 +83,39 @@ DEFAULT_SETTINGS = {
     "evidence_model": "",
     "refund_min_days_after_shipping": 10,
     "refund_daily_limit": 3,
+    "trendyol_env": "production",
+    "trendyol_seller_id": "",
+    "trendyol_api_key": "",
+    "trendyol_api_secret": "",
+    "trendyol_storefront": "TR",
+    "trendyol_instructions": "",
+    "trendyol_order_template": DEFAULT_ORDER_TEMPLATE,
+    "trendyol_auto_reply": False,
+    "hepsiburada_env": "production",
+    "hepsiburada_merchant_id": "",
+    "hepsiburada_username": "",
+    "hepsiburada_password": "",
+    "hepsiburada_user_agent": "",
+    "hepsiburada_instructions": "",
+    "hepsiburada_order_template": DEFAULT_ORDER_TEMPLATE,
+    "hepsiburada_auto_reply": False,
+    "amazon_region": "eu",
+    "amazon_marketplace_id": "A33AVAJ2PDY3EV",
+    "amazon_lwa_client_id": "",
+    "amazon_lwa_client_secret": "",
+    "amazon_refresh_token": "",
+    "amazon_mail_address": "",
+    "amazon_mail_password": "",
+    "amazon_imap_host": "imap.gmail.com",
+    "amazon_smtp_host": "smtp.gmail.com",
+    "amazon_instructions": "",
+    "amazon_order_template": DEFAULT_ORDER_TEMPLATE,
+    "amazon_auto_reply": False,
+    "webmail_email": "",
+    "webmail_host": "",
+    "webmail_instructor": "",
+    "webmail_tone": "formal",
+    "webmail_language": "tr",
 }
 
 PROVIDER_PRESETS = {
@@ -87,7 +127,8 @@ PROVIDER_PRESETS = {
 
 SECRET_FIELDS = (
     "app_password", "anthropic_api_key", "gemini_api_key", "groq_api_key", "openrouter_api_key",
-    "ebay_client_secret", "ebay_refresh_token",
+    "ebay_client_secret", "ebay_refresh_token", "trendyol_api_secret", "hepsiburada_password",
+    "amazon_lwa_client_secret", "amazon_refresh_token", "amazon_mail_password",
 )
 
 
@@ -143,10 +184,13 @@ class Storage:
             self._write(SETTINGS_FILE, current)
             return current
 
-    def get_logs(self, limit=200):
+    def get_logs(self, limit=200, channel=None):
         with self._lock:
             logs = self._read(LOGS_FILE, [])
-            return logs[-limit:][::-1]
+        if channel:
+            # Logs written before channels existed all came from the eBay bot.
+            logs = [log for log in logs if (log.get("channel") or "ebay") == channel]
+        return logs[-limit:][::-1]
 
     def add_log(self, entry):
         with self._lock:

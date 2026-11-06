@@ -1,0 +1,35 @@
+{
+  "_sample": true,
+  "_note": "ÖRNEK VERİ: gerçek bir dersin bilgisi değildir. Canlı kullanımdan önce kendi dersinizin bilgilerini yazın ve _sample alanını false yapın.",
+  "instructor": "Dr. Örnek Öğretim Üyesi",
+  "courses": {
+    "CENG 407": {
+      "title": "Innovative System Design and Development I",
+      "office": "Örnek Oda A-000",
+      "office_hours": "Salı 14.00-16.00",
+      "calendar_url": "https://example.edu/randevu",
+      "exam_inspection": {"date": "sınav sonuçlarından sonraki ilk Salı", "place": "Örnek Oda A-000"},
+      "policies": {
+        "not": "Vize %30, proje %30, final %40.",
+        "devam": "Derslerin en az %70'ine devam zorunludur.",
+        "sinav": "Mazeret sınavı için belgeli başvuru gerekir."
+      },
+      "medical_procedure": "Sağlık raporunuzu, rapor bitiminden sonraki 5 iş günü içinde bölüm sekreterliğine teslim edin.",
+      "project": {"platform": "Örnek öğrenme platformu", "late_penalty": "Geç teslimde günlük %10 kesinti uygulanır."}
+    },
+    "SENG 302": {
+      "title": "Software Project Management",
+      "office": "Örnek Oda B-000",
+      "office_hours": "Perşembe 10.00-12.00",
+      "calendar_url": "https://example.edu/randevu",
+      "exam_inspection": {"date": "sınav sonuçlarından sonraki ilk Perşembe", "place": "Örnek Oda B-000"},
+      "policies": {
+        "not": "Vize %40, ödevler %20, final %40.",
+        "devam": "Derslerin en az %70'ine devam zorunludur.",
+        "sinav": "Mazeret sınavı için belgeli başvuru gerekir."
+      },
+      "medical_procedure": "Sağlık raporunuzu, rapor bitiminden sonraki 5 iş günü içinde bölüm sekreterliğine teslim edin.",
+      "project": {"platform": "Örnek öğrenme platformu", "late_penalty": "Geç teslim kabul edilmez."}
+    }
+  }
+}

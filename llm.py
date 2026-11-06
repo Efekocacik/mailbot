@@ -123,21 +123,22 @@ def ollama_models(settings):
     return [m.get("name", "") for m in data.get("models") or [] if m.get("name")]
 
 
-def _call_ollama(settings, model, system_prompt, user_message, images=None):
-    # Native API: "format: json" keeps small models on valid JSON, and "think: false" skips the
-    # long reasoning pass that thinking models (qwen3.5, gemma4...) otherwise run first.
+def _call_ollama(settings, model, system_prompt, user_message, images=None, json_mode=True):
+    # "format: json" keeps small models on valid JSON, and "think: false" skips the long reasoning
+    # pass that thinking models (qwen3.5, gemma4...) otherwise run first.
     payload = {
         "model": model,
         "stream": False,
-        "format": "json",
         "think": False,
         "options": {"temperature": 0.3},
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": user_message, **({"images": images} if images else {})},
-        ],
+        "system": system_prompt,
+        "prompt": user_message,
     }
-    url = _ollama_base(settings) + "/api/chat"
+    if json_mode:
+        payload["format"] = "json"
+    if images:
+        payload["images"] = images
+    url = _ollama_base(settings) + "/api/generate"
     # Some runtimes refuse an option (the MLX engine on Apple Silicon answers 501 to "format");
     # drop the refused option and retry, since the prompt itself already asks for JSON.
     for _ in range(3):
@@ -158,7 +159,22 @@ def _call_ollama(settings, model, system_prompt, user_message, images=None):
                 raise
         except RuntimeError as e:
             raise RuntimeError(f"{e} — Ollama açık mı? (terminalde: ollama serve)") from None
-    return (data.get("message") or {}).get("content", "")
+    return data.get("response", "")
+
+
+def local_draft(settings, system_prompt, user_message, dummy_text):
+    """Draft on this computer only, whatever cloud provider is selected: main model, then the fallback, then a
+    canned text clearly marked as offline. Returns (text, model, simulated)."""
+    main = (settings.get("llm_model") or "").strip() if settings.get("llm_provider") == "ollama" else ""
+    models = [main or PROVIDERS["ollama"]["default_model"], (settings.get("ollama_fallback_model") or "").strip()]
+    for model in dict.fromkeys(m for m in models if m):
+        try:
+            text = _call_ollama(settings, model, system_prompt, user_message)
+        except RuntimeError:
+            continue
+        if text.strip():
+            return text, model, False
+    return dummy_text, "offline-dummy", True
 
 
 def _call_anthropic(settings, model, system_prompt, user_message):
