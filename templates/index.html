@@ -132,6 +132,7 @@
             <button type="button" data-value="course">Ders</button>
             <button type="button" data-value="other">Diğer</button>
           </div>
+          <button class="btn" id="studentsBtn" type="button">Öğrenci Analizi</button>
           <button class="btn primary" id="composeBtn" type="button">Yeni E-posta</button>
         </div>
       </div>
@@ -161,6 +162,24 @@
         </div>
       </div>
 
+      <div class="card" id="studentsCard" hidden>
+        <div class="logs-header">
+          <h2>Öğrenci analizi</h2>
+          <div class="flex items-center gap-2">
+            <select id="studentsDays">
+              <option value="7">Son 7 gün</option>
+              <option value="30" selected>Son 30 gün</option>
+              <option value="90">Son 90 gün</option>
+            </select>
+            <button class="btn small" id="studentsClose" type="button">Kapat</button>
+          </div>
+        </div>
+        <p class="hint">Kimin kaç e-posta attığı, okunmuş olanlar dahil, yalnızca başlıklardan bu bilgisayarda sayılır ve
+          kaydedilmez. Bir satıra tıklayınca o kişinin e-postaları listelenir.</p>
+        <p class="msg" id="studentsSummary"></p>
+        <div class="overflow-x-auto" id="studentsList"></div>
+      </div>
+
       <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
         <div class="card lg:col-span-2">
           <div class="logs-header">
@@ -179,6 +198,11 @@
             </div>
             <div class="log-subject" id="dSubject"></div>
             <div class="log-reply" id="dBody"></div>
+            <div class="actions tight">
+              <button class="btn small" id="translateBtn" type="button">Çevir</button>
+              <span class="msg" id="dTranslateNote"></span>
+            </div>
+            <div class="log-reply" id="dTranslation" hidden></div>
             <div class="log-reason" id="dContext"></div>
 
             <div id="mailAssist" data-channel="cankaya" hidden>
@@ -547,6 +571,18 @@
           <label class="switch-label">
             <span>Deneme modu (hiçbir şey gönderme / iade yapma, sadece kaydet)</span>
             <label class="switch"><input type="checkbox" id="dry_run" data-s><span class="slider"></span></label>
+          </label>
+        </div>
+        <div class="row mt-3">
+          <label class="switch-label">
+            <span>Gelen mesajları otomatik çevir (yalnızca başka dildeyse, yerel modelle)</span>
+            <label class="switch"><input type="checkbox" id="auto_translate" data-s><span class="slider"></span></label>
+          </label>
+          <label>Çeviri dili
+            <select id="translate_target" data-s>
+              <option value="tr">Türkçe</option>
+              <option value="en">İngilizce</option>
+            </select>
           </label>
         </div>
         <div class="actions tight"><button id="testLlmBtn" class="btn small" type="button">Yapay Zekayı Test Et</button></div>
@@ -1099,7 +1135,7 @@ function applyChannel() {
   const isEbay = key === "ebay", isMail = key === "cankaya";
   $("refundsTab").style.display = isEbay ? "" : "none";
   document.querySelector(".bottombar").hidden = isMail;
-  $("composeCard").hidden = true;
+  $("composeCard").hidden = $("studentsCard").hidden = true;
   $("inboxTitle").textContent = isMail ? "Gelen kutusu" : "Gelen mesajlar";
   $("rulesTitle").textContent = isMail ? "Karar kontrolü" : "Kural motoru";
   const label = (channels.find((c) => c.key === key) || {}).label || "";
@@ -1227,7 +1263,8 @@ function contextLine(context) {
   }
   if ("course" in d) {
     const warning = d.sample_syllabus ? " · ÖRNEK izlence verisi: göndermeden önce kontrol edin" : "";
-    return `Ders: ${d.course || "bulunamadı"}${warning}`;
+    const count = d.sender_emails_30d ? ` · Bu kişiden son 30 günde ${d.sender_emails_30d} e-posta` : "";
+    return `Ders: ${d.course || "bulunamadı"}${count}${warning}`;
   }
   return "Eşleşen sipariş yok";
 }
@@ -1237,6 +1274,8 @@ async function openMessage(id) {
   $("dMsg").textContent = "";
   $("dNote").textContent = "";
   $("dSummary").textContent = "";
+  $("dTranslateNote").textContent = "";
+  $("dTranslation").hidden = true;
   $("dReply").value = "";
   const data = await (await fetch(channelUrl("/" + encodeURIComponent(id)))).json();
   currentMessage = data.message;
@@ -1257,7 +1296,69 @@ async function openMessage(id) {
     ? "Bu talebe API üzerinden yazılı cevap verilemiyor: satıcı panelinden işlem yapın. Kurallar yol gösterir."
     : data.rules.requires_approval ? "Bu mesaj otomatik gönderilemez: kararı siz verirsiniz." : "";
   $("ckTemplate").value = data.context.data.suggested_template || "";
+  if ($("auto_translate").checked) translateMessage(true);
 }
+
+// The translation sits under the original; drafts, rules and replies still read the original text.
+async function translateMessage(auto) {
+  if (!currentMessage) return;
+  const id = currentMessage.id;
+  $("translateBtn").disabled = true;
+  $("dTranslateNote").textContent = "Çevriliyor…";
+  try {
+    const d = await postJson(channelUrl(`/${encodeURIComponent(id)}/translate`), { target: $("translate_target").value });
+    if (!currentMessage || currentMessage.id !== id) return;
+    $("dTranslation").hidden = d.skipped;
+    $("dTranslation").textContent = d.skipped ? "" : [d.subject, d.text].filter(Boolean).join("\n\n");
+    const quiet = auto && d.skipped && d.source === d.target;
+    $("dTranslateNote").textContent = quiet ? "" : [d.model && `Model: ${d.model}`, d.note].filter(Boolean).join(" · ");
+  } catch (e) {
+    $("dTranslateNote").textContent = "Çeviri yapılamadı: " + e.message;
+  } finally {
+    $("translateBtn").disabled = false;
+  }
+}
+
+$("translateBtn").addEventListener("click", () => translateMessage(false));
+
+async function loadStudents() {
+  const list = $("studentsList");
+  list.innerHTML = '<p class="empty">Yükleniyor…</p>';
+  $("studentsSummary").textContent = "";
+  const d = await (await fetch(`/api/cankaya/students?days=${$("studentsDays").value}`)).json();
+  if (!d.ok) {
+    list.innerHTML = `<p class="empty">${escapeHtml(d.message)}</p>`;
+    return;
+  }
+  $("studentsSummary").textContent = `${d.total} e-posta, ${d.students.length} kişi` +
+    (d.source === "mock" ? " · ÖRNEK veri: Webmail bağlanınca gerçek gelen kutusu sayılır" : "");
+  if (!d.students.length) {
+    list.innerHTML = '<p class="empty">Bu aralıkta e-posta yok.</p>';
+    return;
+  }
+  list.innerHTML = `<table class="w-full text-sm">
+    <thead><tr class="text-left text-slate-500"><th class="py-1 pr-3">Kişi</th><th class="pr-3">E-posta</th>
+      <th class="pr-3">Kararınız gerekli</th><th class="pr-3">Dersler</th><th>Son e-posta</th></tr></thead>
+    <tbody>${d.students.map((st) => `
+      <tr class="border-t border-slate-200 cursor-pointer hover:bg-slate-50" data-address="${escapeHtml(st.address)}">
+        <td class="py-1 pr-3"><strong>${escapeHtml(st.name)}</strong><br><span class="text-slate-500">${escapeHtml(st.address)}</span></td>
+        <td class="pr-3">${st.count}${st.frequent ? ' <span class="badge dry_run">Sık yazıyor</span>' : ""}</td>
+        <td class="pr-3">${st.decisions}</td>
+        <td class="pr-3">${escapeHtml(st.courses.join(", ") || "-")}</td>
+        <td>${escapeHtml((st.last_at || "").slice(0, 16).replace("T", " "))}</td>
+      </tr>`).join("")}</tbody></table>`;
+  list.querySelectorAll("tr[data-address]").forEach((row) => row.addEventListener("click", () => {
+    $("mailSearch").value = row.dataset.address;
+    renderInbox();
+  }));
+}
+
+$("studentsBtn").addEventListener("click", () => {
+  $("studentsCard").hidden = !$("studentsCard").hidden;
+  if (!$("studentsCard").hidden) loadStudents();
+});
+$("studentsClose").addEventListener("click", () => { $("studentsCard").hidden = true; });
+$("studentsDays").addEventListener("change", loadStudents);
 
 $("draftBtn").addEventListener("click", async () => {
   if (!currentMessage) return;

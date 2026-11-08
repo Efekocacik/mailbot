@@ -60,8 +60,8 @@ Gelen Kutusu'ndaki taslaklar, seçili bulut sağlayıcısından bağımsız olar
 ## Gönderim güvenliği
 
 - **Deneme modu varsayılan olarak açıktır**; açıkken hiçbir şey gönderilmez.
-- Gelen Kutusu'ndan her gönderim **iki tıklama** ister. İlk tıklama yalnızca o metne bağlı, 5 dakikalık, tek kullanımlık bir
-  onay üretir; metin değişirse onay geçersiz olur. Aynı mesaja iki kez cevap verilemez.
+- Gelen Kutusu'ndan her gönderim **iki tıklama** ister. İlk tıklama yalnızca o metne bağlı, tek kullanımlık bir onay
+  üretir. Onayın süresi yoktur; metin değişirse, onay kullanılırsa ya da aynı mesaj için yenisi istenirse geçersiz olur. Aynı mesaja iki kez cevap verilemez.
 - **Prompt injection** bulunan mesaj modele verilmez, şablon da doldurulmaz. Cevabı ancak kendiniz yazabilirsiniz; eBay
   botunda bu mesajlardan gelen iade önerisi yok sayılır.
 - Başka bir siteden gelen POST istekleri reddedilir.

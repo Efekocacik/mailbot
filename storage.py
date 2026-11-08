@@ -116,6 +116,8 @@ DEFAULT_SETTINGS = {
     "webmail_instructor": "",
     "webmail_tone": "formal",
     "webmail_language": "tr",
+    "auto_translate": True,
+    "translate_target": "tr",
 }
 
 PROVIDER_PRESETS = {

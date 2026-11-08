@@ -37,7 +37,7 @@ RAW = (
     "Hocam ofis saatiniz ne zaman?"
 ).encode("utf-8")
 BULLETIN = b"From: noreply@cankaya.edu.tr\r\nSubject: Duyuru\r\nList-Unsubscribe: <x>\r\n\r\nbilgi"
-IMAP = {"fail": None, "readonly": None, "logins": []}
+IMAP = {"fail": None, "readonly": None, "logins": [], "search": None}
 SENT = []
 
 
@@ -60,8 +60,12 @@ class FakeImap:
 
     def uid(self, command, *args):
         if command == "SEARCH":
+            IMAP["search"] = args[1:]
             return "OK", [b"7 8"]
         assert "BODY.PEEK" in args[1], "must not mark mail as read"
+        if args[0] == b"7,8":
+            return "OK", [(b"7 (UID 7 BODY[HEADER.FIELDS (FROM)] {1}", RAW.split(b"\r\n\r\n")[0]), b")",
+                          (b"8 (UID 8 BODY[HEADER.FIELDS (FROM)] {1}", BULLETIN.split(b"\r\n\r\n")[0]), b")"]
         return "OK", [(b"x", RAW if args[0] == b"7" else BULLETIN)]
 
     def logout(self):
@@ -224,8 +228,38 @@ def main():
     assert not client.post(url("cankaya", "ck-1", "send"), json={"text": "Değişti", "token": token}).json()["ok"]
     assert not client.post(url("cankaya", "ck-1", "send"), json={"text": "Metin", "token": token}).json()["ok"]
     assert not client.post(url("cankaya", "ck-1", "send"), json={"text": "Metin", "token": "yanlis"}).json()["ok"]
-    assert two_clicks("cankaya", "ck-1", "Metin")["status"] == "dry_run" and SENT == []
-    print("OK  a send needs a fresh token for the exact text; dry-run is the default")
+    old = client.post(url("cankaya", "ck-1", "prepare"), json={"text": "Metin"}).json()["token"]
+    new = client.post(url("cankaya", "ck-1", "prepare"), json={"text": "Metin"}).json()["token"]
+    assert not client.post(url("cankaya", "ck-1", "send"), json={"text": "Metin", "token": old}).json()["ok"]
+    sent = client.post(url("cankaya", "ck-1", "send"), json={"text": "Metin", "token": new}).json()
+    assert sent["status"] == "dry_run" and SENT == []
+    assert not client.post(url("cankaya", "ck-1", "send"), json={"text": "Metin", "token": new}).json()["ok"]
+    assert not hasattr(app_mod, "CONFIRM_SECONDS"), "a confirmation has no time limit"
+    print("OK  a send needs a single-use token for the exact text, with no time limit; a new one replaces the old")
+
+    assert adapters_mod.detect_language("Hi, where is my order? Thanks") == "en"
+    assert adapters_mod.detect_language("Kargom nerede? Ürün hâlâ gelmedi.") == "tr"
+    calls = []
+    adapters_mod.local_draft, real_draft = (lambda settings, system, user, dummy: calls.append(system) or (
+        '{"subject": "Siparişim nerede", "text": "Merhaba, siparişim nerede?"}', "fake-model", False)), adapters_mod.local_draft
+    english = client.post(url("ebay", "eb-1", "translate"), json={"target": "tr"}).json()
+    assert english["source"] == "en" and not english["skipped"] and english["text"] == "Merhaba, siparişim nerede?"
+    assert client.post(url("ebay", "eb-1", "translate"), json={"target": "tr"}).json()["text"] == english["text"]
+    assert len(calls) == 1 and "Türkçe" in calls[0], "a second open uses the stored translation"
+    same = client.post(url("cankaya", "ck-1", "translate"), json={"target": "tr"}).json()
+    assert same["skipped"] and same["source"] == "tr" and len(calls) == 1
+    blocked = client.post(url("ebay", "eb-3", "translate"), json={"target": "tr"}).json()
+    assert blocked["skipped"] and "injection" in blocked["note"] and len(calls) == 1
+    adapters_mod.local_draft = real_draft
+    print("OK  translation runs only for another language, is cached, and never sees an injection message")
+
+    stats = client.get("/api/cankaya/students?days=30").json()
+    top = stats["students"][0]
+    assert stats["source"] == "mock" and top["name"] == "Ece Demir" and top["count"] == 6 and top["frequent"]
+    assert top["decisions"] >= 1 and top["courses"] == ["CENG 407"]
+    assert client.get("/api/cankaya/students?days=1").json()["total"] < stats["total"]
+    assert detail("cankaya", "ck-2")["context"]["data"]["sender_emails_30d"] == 6
+    print("OK  student analysis counts e-mails per sender, flags frequent writers and shows the count on each e-mail")
 
     app_mod.storage.update_settings({"dry_run": False})
     assert two_clicks("cankaya", "ck-1", "Metin")["status"] == "simulated" and SENT == []
@@ -254,7 +288,10 @@ def main():
     assert reply["In-Reply-To"] == "<abc@cankaya.edu.tr>"
     assert reply["References"] == "<root@cankaya.edu.tr> <abc@cankaya.edu.tr>"
     assert not client.post(url("cankaya", "imap-7", "prepare"), json={"text": "Tekrar"}).json()["ok"]
-    print("OK  live IMAP reads read-only, skips bulletins, replies in the same thread, and only once")
+    live = client.get("/api/cankaya/students?days=30").json()
+    assert live["source"] == "imap" and [s["address"] for s in live["students"]] == ["ali@cankaya.edu.tr"]
+    assert IMAP["search"][0] == "SINCE" and IMAP["readonly"] is True
+    print("OK  live IMAP reads read-only, skips bulletins, replies in the same thread, and only once; analysis reads headers")
 
     client.post("/api/cankaya/disconnect")
     with open(storage_mod.SETTINGS_FILE, encoding="utf-8") as f:

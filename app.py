@@ -2,7 +2,6 @@ import hashlib
 import os
 import re
 import secrets
-import time
 from urllib.parse import urlparse
 
 import uvicorn
@@ -26,8 +25,8 @@ import demo  # noqa: E402
 import proof  # noqa: E402
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-CONFIRM_SECONDS = 300
-DEMO_ALLOWED_POST = re.compile(r"^/api/channels/[^/]+/(proof|messages/[^/]+/(draft|dry-run|summary))$")
+MAX_PENDING_CONFIRMATIONS = 200
+DEMO_ALLOWED_POST = re.compile(r"^/api/channels/[^/]+/(proof|messages/[^/]+/(draft|dry-run|summary|translate))$")
 EMAIL_ADDRESS = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 app = FastAPI(title="Mail Bot")
@@ -203,6 +202,13 @@ def channel_summary(channel: str, message_id: str):
     return {"ok": True, **adapter.summarize(message)}
 
 
+@app.post("/api/channels/{channel}/messages/{message_id}/translate")
+def channel_translate(channel: str, message_id: str, data: dict = Body(default={})):
+    adapter, message = _message(channel, message_id)
+    target = data.get("target") or storage.get_settings().get("translate_target") or "tr"
+    return {"ok": True, **adapter.translate(message, target)}
+
+
 @app.post("/api/channels/{channel}/messages/{message_id}/dry-run")
 def channel_dry_run(channel: str, message_id: str, data: dict = Body(default={})):
     adapter, message = _message(channel, message_id)
@@ -218,6 +224,17 @@ def _digest(text):
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+def _confirm(channel, target, text):
+    """A token for this exact text. It has no time limit but works once, and asking again replaces it."""
+    for token in [t for t, pending in confirmations.items() if pending[:2] == (channel, target)]:
+        del confirmations[token]
+    while len(confirmations) >= MAX_PENDING_CONFIRMATIONS:
+        confirmations.pop(next(iter(confirmations)))
+    token = secrets.token_urlsafe(24)
+    confirmations[token] = (channel, target, _digest(text))
+    return token
+
+
 @app.post("/api/channels/{channel}/messages/{message_id}/prepare")
 def channel_prepare(channel: str, message_id: str, data: dict = Body(default={})):
     """First click: shows what will happen. The token is bound to this exact text and works once."""
@@ -231,9 +248,7 @@ def channel_prepare(channel: str, message_id: str, data: dict = Body(default={})
         return {"ok": False, "message": "Bu talebe API üzerinden cevap verilemiyor: satıcı panelinden işlem yapın."}
     if _answer_key(channel, message_id) in storage.get_seen_ids():
         return {"ok": False, "message": "Bu mesaja zaten cevap verildi."}
-    token = secrets.token_urlsafe(24)
-    confirmations[token] = (channel, message_id, _digest(text), time.time() + CONFIRM_SECONDS)
-    return {"ok": True, "token": token, "dry_run": bool(storage.get_settings().get("dry_run")),
+    return {"ok": True, "token": _confirm(channel, message_id, text), "dry_run": bool(storage.get_settings().get("dry_run")),
             "mode": adapter.status()["mode"], "recipient": message.sender}
 
 
@@ -243,8 +258,8 @@ def channel_send(channel: str, message_id: str, data: dict = Body(default={})):
     adapter, message = _message(channel, message_id)
     text = str(data.get("text") or "").strip()
     pending = confirmations.pop(str(data.get("token") or ""), None)
-    if not pending or pending[:3] != (channel, message_id, _digest(text)) or pending[3] < time.time():
-        return {"ok": False, "status": "failed", "detail": "Onay geçersiz: metin değişti veya süre doldu, tekrar onaylayın."}
+    if pending != (channel, message_id, _digest(text)):
+        return {"ok": False, "status": "failed", "detail": "Onay geçersiz: metin değişti veya onay zaten kullanıldı, tekrar onaylayın."}
     if _answer_key(channel, message_id) in storage.get_seen_ids():
         return {"ok": False, "status": "failed", "detail": "Bu mesaja zaten cevap verildi."}
     result = adapter.send_reply(message_id, text, dry_run=bool(storage.get_settings().get("dry_run")))
@@ -287,6 +302,11 @@ def cankaya_disconnect():
     return {"ok": True, "status": adapters["cankaya"].disconnect()}
 
 
+@app.get("/api/cankaya/students")
+def cankaya_students(days: int = 30):
+    return adapters["cankaya"].student_stats(max(1, min(days, 365)))
+
+
 @app.get("/api/cankaya/syllabus")
 def cankaya_syllabus():
     return adapters["cankaya"].load_syllabus()
@@ -316,9 +336,7 @@ def compose_prepare(data: dict = Body(default={})):
     to, subject, text = _compose_fields(data)
     if not EMAIL_ADDRESS.match(to) or not subject or not text:
         return {"ok": False, "message": "Geçerli bir alıcı, konu ve metin gerekli."}
-    token = secrets.token_urlsafe(24)
-    confirmations[token] = ("cankaya", "compose", _digest(f"{to}\n{subject}\n{text}"), time.time() + CONFIRM_SECONDS)
-    return {"ok": True, "token": token, "dry_run": bool(storage.get_settings().get("dry_run")),
+    return {"ok": True, "token": _confirm("cankaya", "compose", f"{to}\n{subject}\n{text}"), "dry_run": bool(storage.get_settings().get("dry_run")),
             "mode": adapters["cankaya"].status()["mode"], "recipient": to}
 
 
@@ -327,8 +345,8 @@ def compose_send(data: dict = Body(default={})):
     to, subject, text = _compose_fields(data)
     pending = confirmations.pop(str(data.get("token") or ""), None)
     expected = ("cankaya", "compose", _digest(f"{to}\n{subject}\n{text}"))
-    if not pending or pending[:3] != expected or pending[3] < time.time():
-        return {"ok": False, "status": "failed", "detail": "Onay geçersiz: metin değişti veya süre doldu, tekrar onaylayın."}
+    if pending != expected:
+        return {"ok": False, "status": "failed", "detail": "Onay geçersiz: metin değişti veya onay zaten kullanıldı, tekrar onaylayın."}
     adapter = adapters["cankaya"]
     result = adapter.send_new(to, subject, text, dry_run=bool(storage.get_settings().get("dry_run")))
     storage.add_log({"channel": "cankaya", "from": to, "subject": subject, "snippet": "", "reply_text": text,
