@@ -253,6 +253,22 @@ def main():
     adapters_mod.local_draft = real_draft
     print("OK  translation runs only for another language, is cached, and never sees an injection message")
 
+    prompts = []
+    adapters_mod.local_draft, real_draft = (lambda settings, system, user, dummy: prompts.append(system) or (
+        '{"reply": "ok"}', "fake-model", False)), adapters_mod.local_draft
+    ty = app_mod.adapters["trendyol"]
+    english = adapters_mod.MessageContext("x1", "trendyol", "b", "Bob", "Question", "Hi, does this fit my phone? Thanks", "")
+    assert ty.draft(english, adapters_mod.ContextData({}))["language"] == "en" and "English" in prompts[-1]
+    turkish = adapters_mod.MessageContext("x2", "trendyol", "a", "Ayşe", "Soru", "Merhaba, bu ürün telefonuma uyar mı?", "")
+    assert ty.draft(turkish, adapters_mod.ContextData({}))["language"] == "tr" and "Türkçe" in prompts[-1]
+    ck = app_mod.adapters["cankaya"]
+    student = adapters_mod.MessageContext("x3", "cankaya", "s@x", "Sam", "CENG 407", "Dear professor, could you share the slides? Thank you", "")
+    assert ck.draft(student, ck.fetch_context("ck-1"), mode="auto")["language"] == "en" and "İngilizce" in prompts[-1]
+    assert ck.draft(student, ck.fetch_context("ck-1"), mode="auto", language="tr")["language"] == "tr"
+    assert client.post(url("cankaya", "ck-6", "draft"), json={"mode": "auto", "language": "auto"}).json()["language"] == "tr"
+    adapters_mod.local_draft = real_draft
+    print("OK  replies are written in the sender's language: English to English, Turkish to Turkish")
+
     stats = client.get("/api/cankaya/students?days=30").json()
     top = stats["students"][0]
     assert stats["source"] == "mock" and top["name"] == "Ece Demir" and top["count"] == 6 and top["frequent"]

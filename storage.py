@@ -115,7 +115,7 @@ DEFAULT_SETTINGS = {
     "webmail_host": "",
     "webmail_instructor": "",
     "webmail_tone": "formal",
-    "webmail_language": "tr",
+    "webmail_language": "auto",
     "auto_translate": True,
     "translate_target": "tr",
 }

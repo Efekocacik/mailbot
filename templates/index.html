@@ -235,6 +235,7 @@
                 </label>
                 <label id="ckLanguageWrap" hidden>Dil
                   <select id="ckLanguage">
+                    <option value="auto">Gönderenin dili</option>
                     <option value="tr">Türkçe</option>
                     <option value="en">İngilizce</option>
                   </select>
@@ -506,6 +507,7 @@
           </label>
           <label>Varsayılan dil
             <select id="webmail_language" data-s>
+              <option value="auto">Gönderenin dili (otomatik)</option>
               <option value="tr">Türkçe</option>
               <option value="en">İngilizce</option>
             </select>
@@ -816,7 +818,7 @@ async function loadSettings() {
   updateProviderUI();
   $("inboxDryRun").checked = !!s.dry_run;
   $("ckTone").value = s.webmail_tone || "formal";
-  $("ckLanguage").value = s.webmail_language || "tr";
+  $("ckLanguage").value = s.webmail_language || "auto";
 }
 
 // Saves only what this channel shows, plus the shared card.
