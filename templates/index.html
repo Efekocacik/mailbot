@@ -4,222 +4,468 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mail Bot</title>
+  <script>
+    // Theme before first paint: saved choice, otherwise the system setting.
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem("mailbot-theme"); } catch (e) {}
+      if (t !== "light" && t !== "dark") t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
   <!-- Tailwind is served from this project, so the dashboard also works with no internet. -->
   <script src="/static/tailwind.js"></script>
-  <style type="text/tailwindcss">
-    @layer components {
-      body { @apply m-0 bg-slate-100 text-slate-900 font-sans; padding-bottom: 96px; }
-      .topbar { @apply sticky top-0 z-10 flex flex-wrap items-center gap-3 justify-between px-6 py-3 bg-white border-b border-slate-200; }
-      .brand { @apply text-lg font-bold; }
-      .status-pill { @apply flex items-center gap-2 text-sm text-slate-500 bg-slate-100 px-3 py-1.5 rounded-full; }
-      .dot { @apply inline-block w-2 h-2 rounded-full bg-slate-400; }
-      .dot.on { @apply bg-green-600; }
-      .dot.error { @apply bg-red-600; }
-      .channel-btn { @apply px-3 py-2 rounded-lg text-sm font-semibold text-slate-500 flex items-center gap-2 cursor-pointer; }
-      .channel-btn.active { @apply bg-indigo-600 text-white; }
-      .mode-chip { @apply text-[10px] font-bold uppercase tracking-wide px-1.5 py-0.5 rounded bg-slate-200 text-slate-600; }
-      .mode-chip.live { @apply bg-green-100 text-green-700; }
-      .channel-btn.active .mode-chip { @apply bg-white/20 text-white; }
-      .container { @apply mx-auto px-4 py-5; max-width: 1152px; }
-      .tabs { @apply flex gap-1 mb-4 bg-white p-1 rounded-xl border border-slate-200; }
-      .tab-btn { @apply flex-1 p-2.5 rounded-lg text-sm font-semibold text-slate-500 cursor-pointer; }
-      .tab-btn.active { @apply bg-indigo-600 text-white; }
-      .tab-panel { display: none; }
-      .tab-panel.active { display: block; }
-      .narrow { @apply mx-auto; max-width: 768px; }
-      .card { @apply bg-white border border-slate-200 rounded-xl px-5 py-4 mb-4; }
-      .card h2 { @apply mb-3 text-sm font-semibold text-slate-500 uppercase tracking-wide; }
-      .row { @apply flex flex-wrap gap-3.5 mb-3; }
-      .row label { @apply flex-1 flex flex-col gap-1.5 text-sm text-slate-500; min-width: 200px; }
-      .row label.full { flex-basis: 100%; }
-      input[type="text"], input[type="email"], input[type="password"], input[type="number"], select, textarea {
-        @apply text-sm px-3 py-2.5 border border-slate-200 rounded-lg bg-slate-50 text-slate-900 w-full;
-      }
-      input:focus, select:focus, textarea:focus { @apply outline-none border-indigo-600; }
-      .hint { @apply text-sm text-slate-500 leading-relaxed mt-1; }
-      .hint a, .help-list a { @apply text-indigo-600; }
-      .switch-label { @apply items-center justify-between gap-2.5; flex-direction: row !important; }
-      .row label.switch { @apply relative inline-block; flex: 0 0 42px; min-width: 0; width: 42px; height: 24px; }
-      .switch input { @apply opacity-0 w-0 h-0; }
-      .slider { @apply absolute inset-0 cursor-pointer bg-slate-300 rounded-full transition; }
-      .slider:before { content: ""; @apply absolute bg-white rounded-full transition; height: 18px; width: 18px; left: 3px; bottom: 3px; }
-      .switch input:checked + .slider { @apply bg-indigo-600; }
-      .switch input:checked + .slider:before { transform: translateX(18px); }
-      .actions { @apply flex flex-wrap items-center gap-3 mb-4; }
-      .actions.tight { @apply mt-2 mb-1; }
-      .btn { @apply border border-slate-200 bg-white text-slate-900 px-4 py-2.5 rounded-lg text-sm font-semibold cursor-pointer hover:bg-slate-100 disabled:opacity-60 disabled:cursor-not-allowed; }
-      .btn.primary { @apply bg-indigo-600 border-indigo-600 text-white hover:bg-indigo-700; }
-      .btn.armed { @apply bg-red-600 border-red-600 text-white hover:bg-red-700; }
-      .btn.small { @apply px-3 py-1.5 text-sm; }
-      .btn.large { @apply px-7 py-3.5; }
-      .btn.stop { @apply bg-red-600 border-red-600; }
-      .btn.danger { @apply text-red-600; }
-      .row .btn.small { @apply self-end; }
-      .msg { @apply text-sm text-slate-500; }
-      .msg.ok { @apply text-green-600; }
-      .msg.err { @apply text-red-600; }
-      .help-list { @apply pl-5 leading-loose text-sm list-decimal; }
-      .logs-header { @apply flex items-center justify-between mb-3.5; }
-      .logs-header h2 { @apply m-0; }
-      .logs-list { @apply flex flex-col gap-2.5; }
-      .log-item { @apply border border-slate-200 rounded-lg px-3.5 py-3; }
-      .log-top { @apply flex justify-between items-center mb-1.5 gap-2; }
-      .log-from { @apply font-semibold text-sm; }
-      .log-time { @apply text-xs text-slate-500; }
-      .log-subject { @apply text-sm text-slate-500 mb-1.5; }
-      .badge { @apply text-[11px] font-bold px-2 py-0.5 rounded-full uppercase tracking-wide whitespace-nowrap; }
-      .badge.sent { @apply bg-green-100 text-green-700; }
-      .badge.skipped { @apply bg-slate-200 text-slate-600; }
-      .badge.dry_run, .badge.simulated { @apply bg-amber-100 text-amber-700; }
-      .badge.sample { @apply bg-indigo-100 text-indigo-700; }
-      .badge.error { @apply bg-red-100 text-red-700; }
-      .log-reply { @apply bg-slate-100 rounded-lg px-3 py-2.5 text-sm whitespace-pre-wrap mt-1.5; }
-      .log-reason { @apply text-xs text-slate-500 mt-1; }
-      .log-reason.warn { @apply text-amber-700; }
-      .log-quote { @apply text-sm italic my-1; }
-      .empty { @apply text-slate-500 text-sm text-center py-5; }
-      .demo-banner, .notice { @apply bg-amber-50 text-amber-900 border border-amber-200 rounded-xl px-4 py-3 text-sm leading-normal mb-4; }
-      .segmented { @apply flex gap-1 bg-slate-100 p-1 rounded-lg; }
-      .segmented button { @apply flex-1 p-2.5 rounded-lg text-sm font-semibold text-slate-500 cursor-pointer; }
-      .segmented button.active { @apply bg-white text-indigo-600 shadow-sm; }
-      .count { @apply inline-block px-1.5 ml-1 rounded-lg bg-red-600 text-white text-[11px] leading-[18px]; min-width: 18px; }
-      .chip { @apply inline-block text-[10px] font-bold px-1.5 py-px rounded-md bg-indigo-100 text-indigo-600 align-middle; }
-      .template-item { @apply border border-slate-200 rounded-lg px-3.5 pt-3 pb-0.5 mb-3; }
-      details.hint summary { @apply cursor-pointer text-indigo-600 font-semibold; }
-      code { @apply font-mono text-xs bg-slate-100 px-1 py-px rounded; }
-      .placeholders code { @apply inline-block m-0.5; }
-      .bottombar { @apply fixed bottom-0 inset-x-0 z-10 flex flex-wrap items-center justify-center gap-3.5 bg-white border-t border-slate-200 px-4 py-3; }
-      .inbox-item { @apply block w-full text-left border border-slate-200 rounded-lg px-3 py-2.5 cursor-pointer hover:bg-slate-50; }
-      .inbox-item.active { @apply border-indigo-600 bg-indigo-50; }
-      .rule-box { @apply border rounded-lg px-3 py-2 text-xs; }
-      .rule-box.pass { @apply border-green-200 bg-green-50 text-green-800; }
-      .rule-box.skip { @apply border-slate-200 bg-slate-50 text-slate-500; }
-      .rule-box.fail { @apply border-red-300 bg-red-50 text-red-800; }
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #ececee; --surface: #ffffff; --surface-2: #f7f7f8; --surface-3: #efeff1; --hover: #f2f2f4;
+      --border: #e3e3e7; --border-strong: #d0d0d6; --text: #18181b; --muted: #6b6b74; --faint: #9a9aa3;
+      --accent: #d97706; --accent-soft: #fdf1dc; --accent-ink: #ffffff; --accent-text: #9a5300;
+      --ok: #15803d; --ok-soft: #e3f5e8; --warn: #a16207; --warn-soft: #fdf3d6; --err: #c42727; --err-soft: #fde6e6;
+      --info: #3b4fc4; --info-soft: #e6e9fb;
+      --series-1: #257de0; --series-2: #f47230;
+      --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.04);
+      --av-l: 86%; --av-s: 55%; --av-text: #2b2b2b;
     }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0c0c0c; --surface: #141414; --surface-2: #1c1c1c; --surface-3: #232323; --hover: #1f1f1f;
+      --border: #262626; --border-strong: #333333; --text: #ededed; --muted: #9c9c9c; --faint: #6e6e6e;
+      --accent: #f5a524; --accent-soft: #3a2a0c; --accent-ink: #1a1204; --accent-text: #f7b955;
+      --ok: #3ccf62; --ok-soft: #10301b; --warn: #f2b84b; --warn-soft: #33270c; --err: #f26b6b; --err-soft: #3a1515;
+      --info: #9aa8ff; --info-soft: #1c2140;
+      --series-1: #338ced; --series-2: #e76624;
+      --shadow: none;
+      --av-l: 30%; --av-s: 40%; --av-text: #f1f1f1;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
     [hidden] { display: none !important; }
+    a { color: var(--accent-text); }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--surface-3); padding: 1px 5px; border-radius: 5px; }
+    .placeholders code { display: inline-block; margin: 2px; }
+    button { font: inherit; color: inherit; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    /* ---------- layout ---------- */
+    .app { height: 100vh; display: grid; grid-template-columns: 264px minmax(300px, 380px) 1fr; grid-template-rows: auto 1fr; gap: 8px; padding: 8px; }
+    #bannerSlot { grid-column: 1 / -1; }
+    #bannerSlot:empty { display: none; }
+    .pane { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; min-height: 0; overflow: hidden; display: flex; flex-direction: column; box-shadow: var(--shadow); }
+    .sidebar, .listpane, .mainpane { grid-row: 2; }
+    .sidebar { grid-column: 1; }
+    .listpane { grid-column: 2; }
+    .mainpane { grid-column: 3; }
+    .app:not([data-view="inbox"]) .listpane { display: none; }
+    .app:not([data-view="inbox"]) .mainpane { grid-column: 2 / 4; }
+    .scroll { overflow-y: auto; min-height: 0; flex: 1; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .mobile-only { display: none !important; }
+
+    @media (max-width: 900px) {
+      .app { grid-template-columns: 1fr; padding: 0; gap: 0; }
+      .pane { border-radius: 0; border-left: 0; border-right: 0; }
+      .sidebar, .listpane, .mainpane, .app:not([data-view="inbox"]) .mainpane { grid-column: 1; grid-row: 2; }
+      .app[data-pane="nav"] .listpane, .app[data-pane="nav"] .mainpane { display: none; }
+      .app:not([data-pane="nav"]) .sidebar { display: none; }
+      .app[data-view="inbox"][data-pane="list"] .mainpane { display: none; }
+      .app[data-view="inbox"][data-pane="detail"] .listpane { display: none; }
+      .mobile-only { display: inline-flex !important; }
+    }
+
+    /* ---------- sidebar ---------- */
+    .brand { display: flex; align-items: center; gap: 10px; padding: 16px 16px 12px; }
+    .brand-mark { width: 32px; height: 32px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; flex: none; }
+    .brand-name { font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
+    .brand-sub { font-size: 11px; color: var(--muted); }
+    .icon-btn { border: 1px solid var(--border); background: var(--surface-2); width: 32px; height: 32px; border-radius: 9px; display: inline-grid; place-items: center; cursor: pointer; color: var(--muted); flex: none; }
+    .icon-btn:hover { color: var(--text); background: var(--hover); }
+    .account { margin: 0 12px 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+    .account-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+    .account-row span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+    .dot.on, .dot.live { background: var(--ok); }
+    .dot.error { background: var(--err); }
+    .dot.waiting { background: var(--faint); }
+    .dot.mock { background: var(--accent); }
+    .compose-main { margin: 0 12px 14px; width: calc(100% - 24px); justify-content: center; }
+    .nav-group { padding: 4px 8px 10px; }
+    .nav-title { font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; padding: 6px 10px; }
+    .nav-btn { width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 0; background: transparent; border-radius: 9px; cursor: pointer; text-align: left; color: var(--muted); font-size: 13.5px; }
+    .nav-btn:hover { background: var(--hover); color: var(--text); }
+    .nav-btn.active { background: var(--surface-3); color: var(--text); font-weight: 600; }
+    .nav-btn .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .nav-btn svg { flex: none; }
+    .ch-tile { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; flex: none; }
+    .ch-mode { display: block; font-size: 11px; color: var(--faint); font-weight: 400; }
+    .count { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--surface-3); color: var(--muted); font-size: 11px; line-height: 18px; text-align: center; font-weight: 600; }
+    .nav-btn.active .count { background: var(--accent-soft); color: var(--accent-text); }
+    .count.alert { background: var(--err); color: #fff; }
+    .side-foot { border-top: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .side-foot .btn { width: 100%; justify-content: center; }
+    .dry-pill { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); }
+    .dry-on { color: var(--warn); font-weight: 600; }
+
+    /* ---------- controls ---------- */
+    .btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); padding: 8px 14px; border-radius: 9px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .btn:hover { background: var(--hover); }
+    .btn:disabled { opacity: .55; cursor: not-allowed; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+    .btn.primary:hover { filter: brightness(1.06); }
+    .btn.armed { background: var(--err); border-color: var(--err); color: #fff; }
+    .btn.stop { background: var(--err); border-color: var(--err); color: #fff; }
+    .btn.small { padding: 5px 10px; font-size: 12.5px; }
+    .btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+    .btn.ghost:hover { color: var(--text); background: var(--hover); }
+    .btn.danger { color: var(--err); }
+    input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="search"], select, textarea {
+      font: inherit; font-size: 13.5px; width: 100%; padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); color: var(--text);
+    }
+    textarea { resize: vertical; line-height: 1.5; }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important; font-size: 12.5px !important; }
+    .row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+    .row label { flex: 1; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--muted); min-width: 190px; }
+    .row label.full { flex-basis: 100%; }
+    .switch-label { flex-direction: row !important; align-items: center; justify-content: space-between; gap: 10px; }
+    .row label.switch, label.switch { position: relative; display: inline-block; flex: 0 0 38px; min-width: 0; width: 38px; height: 22px; }
+    .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+    .slider { position: absolute; inset: 0; cursor: pointer; background: var(--border-strong); border-radius: 22px; transition: .15s; }
+    .slider:before { content: ""; position: absolute; height: 16px; width: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .15s; }
+    .switch input:checked + .slider { background: var(--accent); }
+    .switch input:checked + .slider:before { transform: translateX(16px); }
+    .switch input:focus-visible + .slider { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .actions.tight { margin: 8px 0 4px; }
+    .msg { font-size: 12.5px; color: var(--muted); }
+    .msg.ok { color: var(--ok); }
+    .msg.err { color: var(--err); }
+    .hint { font-size: 12.5px; color: var(--muted); line-height: 1.6; margin: 4px 0 8px; }
+    details.hint summary { cursor: pointer; color: var(--accent-text); font-weight: 600; }
+    .help-list { padding-left: 20px; line-height: 1.9; font-size: 13px; list-style: decimal; margin: 0 0 6px; }
+    .segmented { display: flex; gap: 2px; background: var(--surface-3); padding: 3px; border-radius: 10px; }
+    .segmented button { flex: 1; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; font-size: 12.5px; font-weight: 600; color: var(--muted); cursor: pointer; white-space: nowrap; }
+    .segmented button.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+
+    /* ---------- cards / badges ---------- */
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin-bottom: 12px; }
+    .card h2, .section-title { margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+    .card h2.mt-4, .section-title.mt { margin-top: 16px; }
+    .logs-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+    .logs-header h2 { margin: 0; }
+    .logs-list { display: flex; flex-direction: column; gap: 8px; }
+    .log-item { border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; background: var(--surface); }
+    .log-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .log-from { font-weight: 600; font-size: 13.5px; }
+    .log-time { font-size: 11.5px; color: var(--faint); }
+    .log-subject { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+    .log-reply { background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; font-size: 13.5px; white-space: pre-wrap; margin-top: 6px; overflow-wrap: anywhere; }
+    .log-reason { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .log-reason.warn { color: var(--warn); }
+    .log-quote { font-size: 13px; font-style: italic; margin: 4px 0; color: var(--muted); }
+    .empty { color: var(--muted); font-size: 13px; text-align: center; padding: 20px; }
+    .badge { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; background: var(--surface-3); color: var(--muted); }
+    .badge.sent, .badge.live { background: var(--ok-soft); color: var(--ok); }
+    .badge.skipped { background: var(--surface-3); color: var(--muted); }
+    .badge.dry_run, .badge.simulated, .badge.warn { background: var(--warn-soft); color: var(--warn); }
+    .badge.sample { background: var(--info-soft); color: var(--info); }
+    .badge.error { background: var(--err-soft); color: var(--err); }
+    .badge.accent { background: var(--accent-soft); color: var(--accent-text); }
+    .demo-banner, .notice { background: var(--warn-soft); color: var(--text); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; line-height: 1.5; }
+    .notice { margin: 0 12px 8px; display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; }
+    .template-item { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px 2px; margin-bottom: 12px; }
+    .rule-box { border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; font-size: 12px; }
+    .rule-box.pass { border-color: transparent; background: var(--ok-soft); color: var(--text); }
+    .rule-box.pass strong { color: var(--ok); }
+    .rule-box.skip { background: var(--surface-2); color: var(--muted); }
+    .rule-box.fail { border-color: var(--err); background: var(--err-soft); color: var(--text); }
+    .rule-box.fail strong { color: var(--err); }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+    table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .tbl th { text-align: left; font-size: 11.5px; font-weight: 600; color: var(--muted); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border); }
+    .tbl td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .tbl td.num, .tbl th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .tbl tr[data-address] { cursor: pointer; }
+    .tbl tr[data-address]:hover td { background: var(--hover); }
+    .muted { color: var(--muted); }
+
+    /* ---------- list pane ---------- */
+    .pane-head { display: flex; align-items: center; gap: 8px; padding: 14px 14px 10px; }
+    .pane-head h1 { margin: 0; font-size: 16px; font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .search { position: relative; margin: 0 12px 10px; }
+    .search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
+    .search input { padding-left: 32px; padding-right: 30px; }
+    .search kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--faint); border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; }
+    .chips { display: flex; gap: 6px; padding: 0 12px 10px; overflow-x: auto; scrollbar-width: none; }
+    .chips::-webkit-scrollbar { display: none; }
+    .chip { flex: none; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); border-radius: 999px; padding: 4px 11px; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .chip:hover { color: var(--text); }
+    .chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+    .chip .n { opacity: .7; font-weight: 500; margin-left: 3px; }
+    .list-tools { display: flex; align-items: center; gap: 6px; padding: 0 12px 8px; font-size: 12px; color: var(--muted); }
+    .msg-list { border-top: 1px solid var(--border); }
+    .inbox-item { position: relative; display: grid; grid-template-columns: 36px 1fr; gap: 10px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border); background: transparent; padding: 12px 14px 12px 16px; cursor: pointer; }
+    .inbox-item:hover { background: var(--hover); }
+    .inbox-item.cursor { box-shadow: inset 3px 0 0 var(--faint); }
+    .inbox-item.active { background: var(--surface-3); box-shadow: inset 3px 0 0 var(--accent); }
+    .avatar { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 14px; background: hsl(var(--av-h, 30) var(--av-s) var(--av-l)); color: var(--av-text); flex: none; }
+    .avatar.lg { width: 42px; height: 42px; font-size: 16px; }
+    .it-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+    .it-from { font-weight: 600; font-size: 13.5px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .it-date { font-size: 11.5px; color: var(--faint); white-space: nowrap; }
+    .it-subject { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .it-snippet { font-size: 12.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+    .it-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+    .unread-dot { position: absolute; left: 5px; top: 26px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+    .inbox-item.unread .it-from, .inbox-item.unread .it-subject { font-weight: 700; color: var(--text); }
+
+    /* ---------- detail pane ---------- */
+    .detail-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 22px 12px; border-bottom: 1px solid var(--border); }
+    .detail-head h2 { margin: 0 0 4px; font-size: 18px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+    .detail-body { padding: 16px 22px 24px; }
+    .msg-body { white-space: pre-wrap; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+    .info-strip { display: flex; gap: 8px; align-items: flex-start; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; color: var(--muted); margin-top: 12px; }
+    .translation { border-left: 3px solid var(--info); }
+    .reply-card { margin-top: 18px; border: 1px solid var(--border); border-radius: 12px; padding: 14px; background: var(--surface-2); }
+    .reply-card textarea { background: var(--surface); }
+    .note-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--muted); }
+    .send-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+    .send-bar .spacer { flex: 1; }
+    .empty-state { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 40px 24px; gap: 6px; }
+    .empty-state h3 { margin: 10px 0 0; font-size: 16px; }
+    .empty-state p { margin: 0 0 14px; color: var(--muted); font-size: 13px; max-width: 360px; }
+    .quick { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+    .kbd-help { margin-top: 18px; font-size: 11.5px; color: var(--faint); }
+    .kbd-help kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; font-family: inherit; }
+    .view-wrap { padding: 20px 24px 32px; max-width: 1080px; margin: 0 auto; }
+    .view-wrap.narrow { max-width: 820px; }
+    .view-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+    .view-title h1 { margin: 0; font-size: 20px; font-weight: 700; flex: 1; }
+
+    /* ---------- metrics ---------- */
+    .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; margin-bottom: 12px; }
+    .kpi { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--surface); }
+    .kpi .k-label { font-size: 12px; color: var(--muted); }
+    .kpi .k-value { font-size: 24px; font-weight: 700; letter-spacing: -.02em; margin: 2px 0; font-variant-numeric: tabular-nums; }
+    .kpi .k-sub { font-size: 11.5px; color: var(--faint); }
+    .mini-stats { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--muted); margin-bottom: 12px; }
+    .mini-stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+    .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+    .chart-wrap { position: relative; }
+    .chart-wrap svg { width: 100%; height: auto; display: block; }
+    .chart-wrap text { fill: var(--muted); font-size: 11px; }
+    .chart-tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.18); white-space: nowrap; }
+    .json-box { max-height: 280px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: pre-wrap; background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; padding: 10px; margin-top: 8px; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 1100px) { .two-col { grid-template-columns: 1fr; } }
   </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">📬 Mail Bot</div>
-    <nav class="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-xl" id="channelPicker"></nav>
-    <div class="status-pill" id="statusPill">
-      <span class="dot" id="statusDot"></span>
-      <span id="statusText">Durum kontrol ediliyor…</span>
+<div class="app" id="app" data-view="inbox" data-pane="list">
+  <div id="bannerSlot"></div>
+
+  <!-- ================= sol menü ================= -->
+  <aside class="pane sidebar" aria-label="Menü">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg>
+      </div>
+      <div class="flex-1 min-w-0">
+        <div class="brand-name">Mail Bot</div>
+        <div class="brand-sub">Yerel yapay zeka cevap asistanı</div>
+      </div>
+      <button class="icon-btn" id="themeBtn" type="button" title="Açık / koyu tema" aria-label="Temayı değiştir">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
     </div>
-  </header>
 
-  <main class="container">
-    <nav class="tabs">
-      <button class="tab-btn active" data-tab="inbox">Gelen Kutusu</button>
-      <button class="tab-btn" data-tab="settings">Ayarlar</button>
-      <button class="tab-btn" data-tab="logs">Kayıtlar</button>
-      <button class="tab-btn" data-tab="refunds" id="refundsTab">İadeler <span class="count" id="pendingCount" hidden></span></button>
-    </nav>
+    <div class="account" id="statusPill">
+      <div class="account-row"><span class="dot" id="statusDot"></span><span id="statusText">Durum kontrol ediliyor…</span></div>
+      <div class="account-row mt-1"><span id="dryBadge" class="dry-on" hidden>● Deneme modu açık: hiçbir şey gönderilmez</span></div>
+    </div>
 
-    <section id="tab-inbox" class="tab-panel active">
-      <div class="notice" id="channelNotice" hidden>
-        <span id="channelNoticeText"></span>
-        <button class="btn small ml-2" id="openSetup" type="button">Kurulumu aç</button>
+    <button class="btn primary compose-main" id="composeBtn" type="button">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      Yeni E-posta
+    </button>
+
+    <div class="scroll">
+      <div class="nav-group">
+        <div class="nav-title">Kutular</div>
+        <nav id="channelPicker"></nav>
       </div>
+      <div class="nav-group">
+        <div class="nav-title">Görünümler</div>
+        <button class="nav-btn active" data-view="inbox" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></svg>
+          <span class="grow">Gelen Kutusu</span></button>
+        <button class="nav-btn" data-view="metrics" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+          <span class="grow">Metrikler</span></button>
+        <button class="nav-btn" data-view="logs" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+          <span class="grow">Kayıtlar</span></button>
+        <button class="nav-btn" data-view="refunds" id="refundsTab" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span class="grow">İadeler</span><span class="count alert" id="pendingCount" hidden></span></button>
+        <button class="nav-btn" data-view="settings" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+          <span class="grow">Ayarlar</span></button>
+      </div>
+    </div>
 
-      <div class="card" id="mailToolbar" data-channel="cankaya" hidden>
-        <div class="flex flex-wrap items-center gap-3">
-          <input type="text" id="mailSearch" class="flex-1" style="min-width:200px" placeholder="Gönderen, konu veya metin ara">
-          <div class="segmented" id="mailFilters">
-            <button type="button" data-value="" class="active">Tümü</button>
-            <button type="button" data-value="decision">Kararınız gerekli</button>
-            <button type="button" data-value="course">Ders</button>
-            <button type="button" data-value="other">Diğer</button>
+    <div class="side-foot">
+      <div class="dry-pill">
+        <span>Deneme modu</span>
+        <label class="switch"><input type="checkbox" id="inboxDryRun" aria-label="Deneme modu"><span class="slider"></span></label>
+      </div>
+      <button id="checkNowBtn" class="btn" type="button">Şimdi Kontrol Et</button>
+      <button id="toggleBtn" class="btn primary" type="button">Botu Başlat</button>
+      <span id="footerMsg" class="msg"></span>
+    </div>
+  </aside>
+
+  <!-- ================= mesaj listesi ================= -->
+  <section class="pane listpane" aria-label="Mesajlar">
+    <div class="pane-head">
+      <button class="icon-btn mobile-only" type="button" data-pane-go="nav" aria-label="Menü">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+      <h1 id="inboxTitle">Gelen mesajlar</h1>
+      <span class="badge" id="inboxMode"></span>
+      <button class="icon-btn" id="refreshInbox" type="button" title="Yenile" aria-label="Yenile">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>
+    </div>
+    <div class="notice" id="channelNotice" hidden>
+      <span id="channelNoticeText"></span>
+      <button class="btn small" id="openSetup" type="button">Kurulumu aç</button>
+    </div>
+    <div id="mailToolbar">
+      <div class="search">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="search" id="mailSearch" placeholder="Gönderen, konu veya metin ara" aria-label="Mesajlarda ara">
+        <kbd>/</kbd>
+      </div>
+      <div class="chips" id="mailFilters" role="toolbar" aria-label="Filtreler"></div>
+      <div class="list-tools" data-channel="cankaya">
+        <span class="flex-1" id="studentHint"></span>
+        <button class="btn small" id="studentsBtn" type="button">Öğrenci Analizi</button>
+      </div>
+    </div>
+    <div class="scroll msg-list" id="inboxList" role="listbox" aria-label="Mesaj listesi"></div>
+  </section>
+
+  <!-- ================= sağ bölme ================= -->
+  <main class="pane mainpane">
+    <div class="scroll" id="mainScroll">
+
+      <!-- ---------- gelen kutusu: detay ---------- -->
+      <section id="view-inbox" class="view active">
+        <div id="detailEmpty" class="empty-state">
+          <svg width="150" height="110" viewBox="0 0 150 110" fill="none" aria-hidden="true">
+            <rect x="20" y="22" width="110" height="74" rx="12" fill="var(--surface-3)" stroke="var(--border-strong)"/>
+            <path d="M24 30 75 66l51-36" stroke="var(--border-strong)" stroke-width="2" fill="none"/>
+            <rect x="52" y="8" width="46" height="34" rx="8" fill="var(--surface)" stroke="var(--border-strong)"/>
+            <path d="M62 20h26M62 28h16" stroke="var(--faint)" stroke-width="3" stroke-linecap="round"/>
+            <circle cx="118" cy="24" r="9" fill="var(--accent)"/>
+            <path d="m114 24 3 3 5-6" stroke="var(--accent-ink)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <h3>Burada henüz bir şey yok</h3>
+          <p>Bir mesaj seçin; taslak, kural kontrolü ve iki tıklamalı gönderim burada açılır.</p>
+          <div class="quick">
+            <button class="btn" id="qDraft" type="button">Taslak oluştur</button>
+            <button class="btn" id="qCompose" type="button">Yeni e-posta yaz</button>
+            <button class="btn" id="qMetrics" type="button">Metrikleri aç</button>
           </div>
-          <button class="btn" id="studentsBtn" type="button">Öğrenci Analizi</button>
-          <button class="btn primary" id="composeBtn" type="button">Yeni E-posta</button>
+          <div class="kbd-help"><kbd>j</kbd>/<kbd>k</kbd> veya <kbd>↑</kbd>/<kbd>↓</kbd> gezin · <kbd>Enter</kbd> aç · <kbd>/</kbd> ara · <kbd>Esc</kbd> geri</div>
         </div>
-      </div>
 
-      <div class="card" id="composeCard" hidden>
-        <div class="logs-header">
-          <h2>Yeni e-posta</h2>
-          <button class="btn small" id="composeClose" type="button">Kapat</button>
+        <!-- yeni e-posta (Webmail) -->
+        <div id="composeCard" class="view-wrap narrow" hidden>
+          <div class="view-title">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="list" aria-label="Geri">←</button>
+            <h1>Yeni e-posta</h1>
+            <button class="btn small" id="composeClose" type="button">Kapat</button>
+          </div>
+          <div class="card">
+            <div class="row">
+              <label>Kime <input type="email" id="composeTo" placeholder="ad.soyad@cankaya.edu.tr"></label>
+              <label>Konu <input type="text" id="composeSubject"></label>
+            </div>
+            <div class="row">
+              <label class="full">Ne yazmak istiyorsunuz?
+                <textarea id="composeInstruction" rows="2" placeholder="Örn: CENG 407 öğrencilerine Salı dersinin iptal olduğunu duyur."></textarea>
+              </label>
+            </div>
+            <div class="actions tight"><button class="btn" id="composeDraft" type="button">Asistan Yazsın</button>
+              <span class="msg">Üslup ve dil, mesaj taslağındaki seçimlerden alınır.</span></div>
+            <div class="row mt-3"><label class="full">Metin <textarea id="composeText" rows="10"></textarea></label></div>
+            <div class="log-reason" id="composeNote"></div>
+            <div class="send-bar">
+              <span class="msg" id="composeMsg"></span><span class="spacer"></span>
+              <button class="btn primary" id="composeSend" type="button">İki Tıklamayla Onayla ve Gönder</button>
+            </div>
+          </div>
         </div>
-        <div class="row">
-          <label>Kime <input type="email" id="composeTo" placeholder="ad.soyad@cankaya.edu.tr"></label>
-          <label>Konu <input type="text" id="composeSubject"></label>
-        </div>
-        <div class="row">
-          <label class="full">Ne yazmak istiyorsunuz?
-            <textarea id="composeInstruction" rows="2" placeholder="Örn: CENG 407 öğrencilerine Salı dersinin iptal olduğunu duyur."></textarea>
-          </label>
-        </div>
-        <div class="actions tight"><button class="btn" id="composeDraft" type="button">Asistan Yazsın</button></div>
-        <div class="row mt-3"><label class="full">Metin
-          <textarea id="composeText" rows="8"></textarea>
-        </label></div>
-        <div class="log-reason" id="composeNote"></div>
-        <div class="actions tight">
-          <button class="btn primary" id="composeSend" type="button">İki Tıklamayla Onayla ve Gönder</button>
-          <span class="msg" id="composeMsg"></span>
-        </div>
-      </div>
 
-      <div class="card" id="studentsCard" hidden>
-        <div class="logs-header">
-          <h2>Öğrenci analizi</h2>
-          <div class="flex items-center gap-2">
-            <select id="studentsDays">
+        <!-- öğrenci analizi (Webmail) -->
+        <div id="studentsCard" class="view-wrap" hidden>
+          <div class="view-title">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="list" aria-label="Geri">←</button>
+            <h1>Öğrenci analizi</h1>
+            <select id="studentsDays" style="width:auto">
               <option value="7">Son 7 gün</option>
               <option value="30" selected>Son 30 gün</option>
               <option value="90">Son 90 gün</option>
             </select>
             <button class="btn small" id="studentsClose" type="button">Kapat</button>
           </div>
-        </div>
-        <p class="hint">Kimin kaç e-posta attığı, okunmuş olanlar dahil, yalnızca başlıklardan bu bilgisayarda sayılır ve
-          kaydedilmez. Bir satıra tıklayınca o kişinin e-postaları listelenir.</p>
-        <p class="msg" id="studentsSummary"></p>
-        <div class="overflow-x-auto" id="studentsList"></div>
-      </div>
-
-      <div class="grid grid-cols-1 lg:grid-cols-5 gap-4">
-        <div class="card lg:col-span-2">
-          <div class="logs-header">
-            <h2 id="inboxTitle">Gelen mesajlar</h2>
-            <button class="btn small" id="refreshInbox">Yenile</button>
+          <div class="card">
+            <p class="hint">Kimin kaç e-posta attığı, okunmuş olanlar dahil, yalnızca başlıklardan bu bilgisayarda sayılır ve
+              kaydedilmez. Bir satıra tıklayınca o kişinin e-postaları listelenir.</p>
+            <p class="msg" id="studentsSummary"></p>
+            <div class="overflow-x-auto" id="studentsList"></div>
           </div>
-          <div class="logs-list" id="inboxList"></div>
         </div>
 
-        <div class="card lg:col-span-3">
-          <p class="empty" id="detailEmpty">Soldan bir mesaj seçin.</p>
-          <div id="detail" hidden>
-            <div class="log-top">
-              <span class="log-from" id="dSender"></span>
-              <span class="log-time" id="dTime"></span>
+        <!-- mesaj detayı -->
+        <div id="detail" hidden>
+          <div class="detail-head">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="list" aria-label="Listeye dön">←</button>
+            <div class="avatar lg" id="dAvatar"></div>
+            <div class="flex-1 min-w-0">
+              <h2 id="dSubject"></h2>
+              <div class="text-sm"><strong id="dSenderName"></strong> <span class="muted" id="dSender"></span></div>
+              <div class="log-time" id="dTime"></div>
+              <div class="it-tags" id="dTags"></div>
             </div>
-            <div class="log-subject" id="dSubject"></div>
-            <div class="log-reply" id="dBody"></div>
+          </div>
+          <div class="detail-body">
             <div class="actions tight">
               <button class="btn small" id="translateBtn" type="button">Çevir</button>
+              <span id="mailAssist" data-channel="cankaya" class="inline-flex items-center gap-2">
+                <button class="btn small" id="summaryBtn" type="button">Özetle</button>
+              </span>
               <span class="msg" id="dTranslateNote"></span>
             </div>
-            <div class="log-reply" id="dTranslation" hidden></div>
-            <div class="log-reason" id="dContext"></div>
-
-            <div id="mailAssist" data-channel="cankaya" hidden>
-              <div class="actions tight">
-                <button class="btn small" id="summaryBtn" type="button">Özetle</button>
-                <span class="msg" id="dSummary"></span>
-              </div>
+            <div class="info-strip" id="dSummaryWrap" hidden><strong>Özet</strong><span class="msg" id="dSummary"></span></div>
+            <div class="msg-body mt-3" id="dBody"></div>
+            <div class="log-reply translation" id="dTranslation" hidden></div>
+            <div class="info-strip" id="dContextWrap">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex:none;margin-top:2px"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg>
+              <span class="log-reason" style="margin:0" id="dContext"></span>
             </div>
 
-            <h2 class="mt-4" id="rulesTitle">Kural motoru</h2>
-            <div class="grid grid-cols-2 gap-2" id="dRules"></div>
+            <div class="section-title mt" id="rulesTitle">Kural motoru</div>
+            <div class="grid2" id="dRules"></div>
             <div class="log-reason warn" id="dViolations"></div>
 
-            <div id="replyArea">
-              <h2 class="mt-4">Önizleme ve düzenleme</h2>
+            <div id="replyArea" class="reply-card">
+              <div class="section-title">Önizleme ve düzenleme</div>
               <div class="row" id="mailOptions" data-channel="cankaya" hidden>
-                <label>Taslak nasıl hazırlansın?
+                <label class="full">Taslak nasıl hazırlansın?
                   <div class="segmented" id="ckMode">
                     <button type="button" data-value="template" class="active">Hoca Şablon Seçimi</button>
                     <button type="button" data-value="auto">Otonom Yerel LLM Kararı</button>
@@ -242,30 +488,78 @@
                 </label>
               </div>
               <textarea id="dReply" rows="9" placeholder="Taslak burada görünür; göndermeden önce düzenleyebilirsiniz."></textarea>
-              <div class="log-reason" id="dNote"></div>
-
-              <div class="row mt-3">
-                <label class="switch-label full">
-                  <span>Deneme modu (açıkken hiçbir şey gönderilmez)</span>
-                  <label class="switch">
-                    <input type="checkbox" id="inboxDryRun">
-                    <span class="slider"></span>
-                  </label>
-                </label>
-              </div>
-              <div class="actions tight">
-                <button class="btn" id="draftBtn">Taslak Oluştur</button>
-                <button class="btn" id="dryRunBtn">Dry-Run Simülasyonu Yap</button>
-                <button class="btn primary" id="sendBtn">İki Tıklamayla Onayla ve Gönder</button>
+              <div class="note-line"><span id="dModelBadge"></span><span id="dNote"></span></div>
+              <div class="send-bar">
+                <button class="btn" id="draftBtn" type="button">Taslak Oluştur</button>
+                <button class="btn" id="dryRunBtn" type="button">Dry-Run Simülasyonu Yap</button>
+                <span class="spacer"></span>
+                <span class="badge dry_run" id="sendDryBadge" hidden>Deneme modu açık</span>
+                <button class="btn primary" id="sendBtn" type="button">İki Tıklamayla Onayla ve Gönder</button>
               </div>
             </div>
-            <div class="msg" id="dMsg"></div>
+            <div class="msg mt-2" id="dMsg"></div>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
 
-    <section id="tab-settings" class="tab-panel narrow">
+      <!-- ---------- metrikler ---------- -->
+      <section id="view-metrics" class="view">
+        <div class="view-wrap">
+          <div class="view-title">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="nav" aria-label="Menü">☰</button>
+            <h1>Metrikler</h1>
+            <div class="segmented" id="metricsRange">
+              <button type="button" data-days="7">7 gün</button>
+              <button type="button" data-days="30" class="active">30 gün</button>
+              <button type="button" data-days="90">90 gün</button>
+            </div>
+            <button class="btn small" id="refreshMetrics" type="button">Yenile</button>
+          </div>
+          <div id="metricsBody"></div>
+        </div>
+      </section>
+
+      <!-- ---------- kayıtlar ---------- -->
+      <section id="view-logs" class="view">
+        <div class="view-wrap narrow">
+          <div class="view-title">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="nav" aria-label="Menü">☰</button>
+            <h1 id="logsTitle">İşlenen mesajlar</h1>
+            <button id="refreshLogsBtn" class="btn small" type="button">Yenile</button>
+          </div>
+          <p class="hint">Kanal soldaki <strong>Kutular</strong> listesinden değişir.</p>
+          <div id="logsList" class="logs-list"><p class="empty">Henüz kayıt yok.</p></div>
+        </div>
+      </section>
+
+      <!-- ---------- iadeler ---------- -->
+      <section id="view-refunds" class="view">
+        <div class="view-wrap narrow">
+          <div class="view-title">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="nav" aria-label="Menü">☰</button>
+            <h1>eBay iadeleri</h1>
+            <button id="refreshRefundsBtn" class="btn small" type="button">Yenile</button>
+          </div>
+          <div class="card">
+            <h2>Onay bekleyen iadeler</h2>
+            <div id="pendingList" class="logs-list"></div>
+          </div>
+          <div class="card">
+            <h2>Geçmiş</h2>
+            <div id="refundHistory" class="logs-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- ayarlar ---------- -->
+      <section id="view-settings" class="view">
+        <div class="view-wrap narrow">
+          <div class="view-title">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="nav" aria-label="Menü">☰</button>
+            <h1 id="settingsTitle">Ayarlar</h1>
+          </div>
+          <div class="segmented mb-4 overflow-x-auto" id="settingsChannels"></div>
+
       <!-- ---------- eBay ---------- -->
       <div class="card" data-channel="ebay">
         <h2>eBay kurulumu</h2>
@@ -316,7 +610,7 @@
       <div class="card" data-channel="ebay">
         <h2>İadeler</h2>
         <p class="hint">Yapay zeka yalnızca iade <em>önerir</em>. Karar aşağıdaki kurallarla verilir; alıcının mesajı bu
-          kuralları değiştiremez. Varsayılan olarak her iade <strong>İadeler</strong> sekmesinde sizin onayınızı bekler.</p>
+          kuralları değiştiremez. Varsayılan olarak her iade <strong>İadeler</strong> görünümünde sizin onayınızı bekler.</p>
         <p class="hint"><strong>İyi niyet ve kanıt:</strong> Sabit bir tutar yok. Mağazanızın sıradan bir siparişi (son 90
           günün ortanca sipariş tutarına kadar) ve son 90 günde başka iade istememiş bir alıcı için alıcının sözü yeterlidir.
           Daha büyük siparişlerde ve tekrarlayan taleplerde kusurun kargodan veya üründen kaynaklandığı kanıtlanmalıdır:
@@ -487,7 +781,7 @@
           <span class="msg" id="ckMsg"></span>
         </div>
         <div class="row mt-3">
-          <label class="full">Sunucu (boşsa mail.cankaya.edu.tr, yedek webmail.cankaya.edu.tr)
+          <label class="full">Sunucu (boşsa mail.cankaya.edu.tr)
             <input type="text" id="webmail_host" data-s placeholder="mail.cankaya.edu.tr">
           </label>
         </div>
@@ -528,7 +822,7 @@
 
       <!-- ---------- her kanal ---------- -->
       <div class="actions">
-        <button id="saveBtn" class="btn primary">Ayarları Kaydet</button>
+        <button id="saveBtn" class="btn primary" type="button">Ayarları Kaydet</button>
         <span id="saveMsg" class="msg"></span>
       </div>
 
@@ -545,7 +839,7 @@
       </div>
 
       <details class="card" id="sharedSettings">
-        <summary class="cursor-pointer text-sm font-semibold text-slate-500 uppercase tracking-wide">Tüm kanallar: yapay zeka ve deneme modu</summary>
+        <summary class="cursor-pointer text-sm font-semibold uppercase tracking-wide muted">Tüm kanallar: yapay zeka ve deneme modu</summary>
         <div class="row mt-4">
           <label>Sağlayıcı
             <select id="llm_provider" data-s>
@@ -590,42 +884,13 @@
         <div class="actions tight"><button id="testLlmBtn" class="btn small" type="button">Yapay Zekayı Test Et</button></div>
         <div id="testResult" class="mt-3" hidden></div>
       </details>
-    </section>
-
-    <section id="tab-logs" class="tab-panel narrow">
-      <div class="card">
-        <div class="logs-header">
-          <h2 id="logsTitle">İşlenen mesajlar</h2>
-          <button id="refreshLogsBtn" class="btn small">Yenile</button>
         </div>
-        <div id="logsList" class="logs-list">
-          <p class="empty">Henüz kayıt yok.</p>
-        </div>
-      </div>
-    </section>
+      </section>
+    </div>
+  </main>
+</div>
 
-    <section id="tab-refunds" class="tab-panel narrow">
-      <div class="card">
-        <div class="logs-header">
-          <h2>Onay bekleyen iadeler</h2>
-          <button id="refreshRefundsBtn" class="btn small">Yenile</button>
-        </div>
-        <div id="pendingList" class="logs-list"></div>
-      </div>
-      <div class="card">
-        <h2>Geçmiş</h2>
-        <div id="refundHistory" class="logs-list"></div>
-      </div>
-    </section>
-    </main>
-
-  <footer class="bottombar">
-    <button id="checkNowBtn" class="btn">Şimdi Kontrol Et</button>
-    <button id="toggleBtn" class="btn primary large">Botu Başlat</button>
-    <span id="footerMsg" class="msg"></span>
-  </footer>
-
-  <script>
+<script>
 const $ = (id) => document.getElementById(id);
 
 const STATUS_LABELS = {
@@ -667,6 +932,16 @@ const PROVIDER_HINTS = {
 
 let providers = {};
 let isDemo = false;
+let settingsCache = {};
+
+// ---- küçük yardımcılar ------------------------------------------------------------
+function store(key, value) {
+  try {
+    if (value === undefined) return localStorage.getItem(key);
+    localStorage.setItem(key, value);
+  } catch (e) { /* özel pencere veya kapalı depolama: tercih yalnızca bu oturumda kalır */ }
+  return null;
+}
 
 function showDemoBanner(message) {
   if (document.getElementById("demoBanner")) return;
@@ -674,13 +949,13 @@ function showDemoBanner(message) {
   banner.id = "demoBanner";
   banner.className = "demo-banner";
   banner.textContent = message;
-  document.querySelector(".container").prepend(banner);
+  $("bannerSlot").prepend(banner);
 }
 
 function escapeHtml(str) {
   const div = document.createElement("div");
   div.textContent = str == null ? "" : String(str);
-  return div.innerHTML;
+  return div.innerHTML.replace(/"/g, "&quot;");
 }
 
 function flash(el, text, ok, ms = 5000) {
@@ -688,6 +963,57 @@ function flash(el, text, ok, ms = 5000) {
   el.className = ok === undefined ? "msg" : ok ? "msg ok" : "msg err";
   if (ms) setTimeout(() => (el.textContent = ""), ms);
 }
+
+function num(n) {
+  return n == null || Number.isNaN(Number(n)) ? "—" : Number(n).toLocaleString("tr-TR");
+}
+
+function pct(v) {
+  if (v == null || Number.isNaN(Number(v))) return "—";
+  const p = Number(v) <= 1 ? Number(v) * 100 : Number(v);
+  return "%" + p.toLocaleString("tr-TR", { maximumFractionDigits: 1 });
+}
+
+function duration(ms) {
+  if (ms == null) return "—";
+  return ms >= 1000 ? (ms / 1000).toLocaleString("tr-TR", { maximumFractionDigits: 1 }) + " sn" : `${ms} ms`;
+}
+
+function hueOf(text) {
+  let h = 0;
+  for (const ch of String(text || "")) h = (h * 31 + ch.codePointAt(0)) % 360;
+  return h;
+}
+
+function initial(name) {
+  const t = String(name || "?").trim().replace(/^["'<]+/, "");
+  return (t[0] || "?").toLocaleUpperCase("tr");
+}
+
+function avatarHtml(name, key) {
+  return `<span class="avatar" style="--av-h:${hueOf(key || name)}" aria-hidden="true">${escapeHtml(initial(name))}</span>`;
+}
+
+function shortDate(value) {
+  const d = new Date(value);
+  if (!value || Number.isNaN(d.getTime())) return String(value || "").slice(0, 16);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString("tr-TR", { day: "numeric", month: "short", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+}
+
+function longDate(value) {
+  const d = new Date(value);
+  if (!value || Number.isNaN(d.getTime())) return String(value || "");
+  return d.toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" });
+}
+
+// ---- tema -------------------------------------------------------------------------
+$("themeBtn").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  store("mailbot-theme", next);
+});
 
 // ---- yapay zeka sağlayıcısı ------------------------------------------------
 function updateProviderUI() {
@@ -736,17 +1062,32 @@ $("llm_provider").addEventListener("change", () => {
   updateProviderUI();
 });
 
-// ---- sekmeler ---------------------------------------------------------------
-function showTab(name) {
-  document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
-  document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === "tab-" + name));
+// ---- görünümler ve dar ekran bölmeleri ---------------------------------------
+let currentView = "inbox";
+
+function setPane(pane) {
+  $("app").dataset.pane = pane;
+}
+
+function showView(name) {
+  currentView = name;
+  $("app").dataset.view = name;
+  document.querySelectorAll(".nav-btn[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+  document.querySelectorAll("main .view").forEach((p) => p.classList.toggle("active", p.id === "view-" + name));
+  $("mainScroll").scrollTop = 0;
+  setPane(name === "inbox" ? (detailMode === "empty" ? "list" : "detail") : "detail");
   if (name === "logs") loadLogs();
   if (name === "settings" && currentChannel === "cankaya") loadSyllabus();
   if (name === "refunds") loadRefunds();
+  if (name === "metrics") loadMetrics();
 }
+const showTab = showView;
 
-document.querySelectorAll(".tab-btn").forEach((btn) => {
-  btn.addEventListener("click", () => showTab(btn.dataset.tab));
+document.querySelectorAll(".nav-btn[data-view]").forEach((btn) => {
+  btn.addEventListener("click", () => showView(btn.dataset.view));
+});
+document.querySelectorAll("[data-pane-go]").forEach((btn) => {
+  btn.addEventListener("click", () => setPane(btn.dataset.paneGo));
 });
 
 // ---- hazır mesajlar ---------------------------------------------------------
@@ -758,7 +1099,7 @@ function templateBlock(t = { name: "", when: "", text: "" }) {
       <label>Adı
         <input type="text" class="t-name" placeholder="Örn: Siparişim nerede">
       </label>
-      <button type="button" class="btn small danger t-remove">Sil</button>
+      <button type="button" class="btn small danger t-remove self-end">Sil</button>
     </div>
     <div class="row">
       <label class="full">Ne zaman kullanılsın? (yapay zeka bu açıklamaya bakarak seçer)
@@ -806,6 +1147,7 @@ function settingFields() {
 
 async function loadSettings() {
   const s = await (await fetch("/api/settings")).json();
+  settingsCache = s;
   settingFields().forEach((input) => {
     if (input.type === "checkbox") input.checked = !!s[input.id];
     else if (SECRET_KEYS.includes(input.id)) {
@@ -817,8 +1159,15 @@ async function loadSettings() {
   renderTemplates(s.templates);
   updateProviderUI();
   $("inboxDryRun").checked = !!s.dry_run;
+  updateDryIndicators();
   $("ckTone").value = s.webmail_tone || "formal";
   $("ckLanguage").value = s.webmail_language || "auto";
+}
+
+function updateDryIndicators() {
+  const on = $("inboxDryRun").checked;
+  $("dryBadge").hidden = !on;
+  $("sendDryBadge").hidden = !on;
 }
 
 // Saves only what this channel shows, plus the shared card.
@@ -894,13 +1243,15 @@ async function refreshStatus() {
     text.textContent = "Hata: " + s.last_error;
   } else if (s.running) {
     dot.className = "dot on";
-    text.textContent = "Çalışıyor" + (s.last_check ? " · son kontrol: " + s.last_check : "");
+    text.textContent = "Bot çalışıyor" + (s.last_check ? " · son kontrol: " + s.last_check : "");
   } else {
     dot.className = "dot off";
-    text.textContent = "Durduruldu";
+    text.textContent = "Bot durduruldu";
   }
+  text.title = text.textContent;
   toggleBtn.textContent = s.running ? "Botu Durdur" : "Botu Başlat";
   toggleBtn.classList.toggle("stop", !!s.running);
+  toggleBtn.classList.toggle("primary", !s.running);
 }
 
 $("toggleBtn").addEventListener("click", async () => {
@@ -931,7 +1282,7 @@ $("checkNowBtn").addEventListener("click", async () => {
 
 // ---- kayıtlar ---------------------------------------------------------------
 async function loadLogs() {
-  const logs = await (await fetch(`/api/logs?channel=${currentChannel}`)).json();
+  const logs = await (await fetch(`/api/logs?channel=${encodeURIComponent(currentChannel)}`)).json();
   const label = (channels.find((c) => c.key === currentChannel) || {}).label || "";
   $("logsTitle").textContent = `${label} kayıtları`;
   const list = $("logsList");
@@ -1000,8 +1351,8 @@ function refundCard(r, actions) {
       ${r.error ? `<div class="log-reason msg err">${escapeHtml(r.error)}</div>` : ""}
       ${actions ? `
         <div class="actions tight">
-          <button class="btn small primary r-approve">İadeyi onayla</button>
-          <button class="btn small r-reject">Reddet</button>
+          <button class="btn small primary r-approve" type="button">İadeyi onayla</button>
+          <button class="btn small r-reject" type="button">Reddet</button>
           <span class="msg r-msg"></span>
         </div>` : ""}
       <div class="log-time">${escapeHtml(r.created)}${r.auto ? " · otomatik" : ""}</div>
@@ -1034,6 +1385,7 @@ async function loadRefunds() {
       if (!approveBtn.dataset.armed) {
         approveBtn.dataset.armed = "1";
         approveBtn.textContent = `Eminim, ${money(refund.amount, refund.currency)} iade et`;
+        approveBtn.classList.add("armed");
         flash(msg, "Onaylarsanız eBay üzerinden gerçek iade yapılır.", undefined, 0);
         return;
       }
@@ -1087,17 +1439,25 @@ $("testLlmBtn").addEventListener("click", async () => {
 
 
 // ---- kanallar ----------------------------------------------------------------
-const MODE_LABELS = { live: "Canlı", waiting: "API bekliyor", mock: "Giriş bekliyor" };
+const MODE_LABELS = { live: "Canlı", waiting: "API bekliyor · örnek veri", mock: "Giriş bekliyor · örnek veri" };
 const KIND_LABELS = { question: "Soru", claim: "İade talebi", relay: "Alıcı mesajı", order: "Mesaj" };
 const CATEGORY_LABELS = { decision: "Kararınız gerekli", course: "Ders", other: "Diğer" };
+const CHANNEL_COLORS = { ebay: "#3b6fd8", trendyol: "#e8742a", hepsiburada: "#d9572b", amazon: "#2b2b2b", cankaya: "#8b2c3c" };
 let channels = [];
+let channelCounts = {};
 let currentChannel = "ebay";
+let channelPicked = false; // set on the first selectChannel, so init() does not override a click made while loading
 let currentMessage = null;
 let inboxMessages = [];
+let visibleMessages = [];
+let cursorIndex = -1;
 let mailFilter = "";
 let sendToken = null;
 let composeToken = null;
 let ckMode = "template";
+let detailMode = "empty";
+let studentIndex = {};
+const ruleCache = {};
 
 function channelUrl(path = "") {
   return `/api/channels/${currentChannel}/messages${path}`;
@@ -1112,17 +1472,53 @@ async function postJson(url, body = {}) {
   return res.json();
 }
 
+function modeDot(c) {
+  return c.error ? "error" : c.mode;
+}
+
 async function loadChannels() {
   channels = (await (await fetch("/api/channels")).json()).channels;
-  $("channelPicker").innerHTML = "";
+  renderChannelNav();
+  showConnection();
+}
+
+function renderChannelNav() {
+  const nav = $("channelPicker");
+  nav.innerHTML = "";
   channels.forEach((c) => {
     const btn = document.createElement("button");
-    btn.className = "channel-btn" + (c.key === currentChannel ? " active" : "");
-    btn.innerHTML = `${escapeHtml(c.label)} <span class="mode-chip ${c.mode === "live" ? "live" : ""}">${escapeHtml(MODE_LABELS[c.mode] || c.mode)}</span>`;
-    btn.addEventListener("click", () => selectChannel(c.key));
-    $("channelPicker").appendChild(btn);
+    btn.type = "button";
+    btn.className = "nav-btn" + (c.key === currentChannel ? " active" : "");
+    const n = channelCounts[c.key];
+    btn.innerHTML = `<span class="ch-tile" style="background:${CHANNEL_COLORS[c.key] || "#666"}">${escapeHtml(initial(c.label))}</span>
+      <span class="grow">${escapeHtml(c.label)}<span class="ch-mode"><span class="dot ${escapeHtml(modeDot(c))}" style="width:6px;height:6px;margin-right:4px;vertical-align:1px"></span>${escapeHtml(c.error ? "Hata" : MODE_LABELS[c.mode] || c.mode)}</span></span>
+      ${n ? `<span class="count">${n}</span>` : ""}`;
+    btn.title = c.detail || "";
+    btn.addEventListener("click", () => {
+      selectChannel(c.key);
+      if (currentView === "metrics" || currentView === "refunds") showView("inbox");
+      else setPane(currentView === "inbox" ? "list" : "detail");
+    });
+    nav.appendChild(btn);
   });
-  showConnection();
+  const tabs = $("settingsChannels");
+  tabs.innerHTML = channels.map((c) => `<button type="button" data-key="${escapeHtml(c.key)}" class="${c.key === currentChannel ? "active" : ""}">${escapeHtml(c.label)}</button>`).join("");
+  tabs.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => selectChannel(b.dataset.key)));
+}
+
+function unanswered(messages) {
+  return messages.filter((m) => !m.answered && !m.no_response_needed).length;
+}
+
+// Counts for the sidebar; the open channel is counted from its own list.
+async function loadAllCounts() {
+  await Promise.all(channels.filter((c) => c.key !== currentChannel).map(async (c) => {
+    try {
+      const data = await (await fetch(`/api/channels/${c.key}/messages`)).json();
+      channelCounts[c.key] = unanswered(data.messages || []);
+    } catch (e) { /* sayı gösterilmez */ }
+  }));
+  renderChannelNav();
 }
 
 function inChannel(el) {
@@ -1134,26 +1530,26 @@ function applyChannel() {
   const key = currentChannel;
   document.querySelectorAll("[data-channel]").forEach((el) => (el.hidden = !inChannel(el)));
   document.querySelectorAll("[data-only]").forEach((el) => (el.hidden = el.dataset.only !== key));
-  const isEbay = key === "ebay", isMail = key === "cankaya";
-  $("refundsTab").style.display = isEbay ? "" : "none";
-  document.querySelector(".bottombar").hidden = isMail;
-  $("composeCard").hidden = $("studentsCard").hidden = true;
-  $("inboxTitle").textContent = isMail ? "Gelen kutusu" : "Gelen mesajlar";
-  $("rulesTitle").textContent = isMail ? "Karar kontrolü" : "Kural motoru";
+  const isMail = key === "cankaya";
+  setDetailMode("empty");
   const label = (channels.find((c) => c.key === key) || {}).label || "";
+  $("inboxTitle").textContent = isMail ? `${label} · Gelen kutusu` : label || "Gelen mesajlar";
+  $("rulesTitle").textContent = isMail ? "Karar kontrolü" : "Kural motoru";
+  $("settingsTitle").textContent = `Ayarlar · ${label}`;
   $("proofTitle").textContent = `${label}: çalıştığını göster`;
   $("proofMsg").textContent = "";
   $("proofSteps").innerHTML = "";
-  if (!isEbay && document.querySelector('.tab-btn[data-tab="refunds"]').classList.contains("active")) showTab("inbox");
+  if (!isMail && mailFilter && ["course", "other"].includes(mailFilter)) mailFilter = "";
 }
 
 async function selectChannel(key) {
+  channelPicked = true;
   currentChannel = key;
   closeMessage();
   await loadChannels();
   applyChannel();
   await Promise.all([loadInbox(), loadLogs()]);
-  if (key === "cankaya" && document.querySelector('.tab-btn[data-tab="settings"]').classList.contains("active")) loadSyllabus();
+  if (key === "cankaya" && currentView === "settings") loadSyllabus();
 }
 
 function showNotice(status) {
@@ -1162,6 +1558,8 @@ function showNotice(status) {
   $("channelNoticeText").textContent = status.mode === "live"
     ? `${status.label}: ${status.detail}`
     : `${status.label}: ${status.detail}. Bu kayıtlara gerçek mesaj gönderilmez.`;
+  $("inboxMode").textContent = status.error ? "Hata" : status.mode === "live" ? "Canlı" : "Örnek veri";
+  $("inboxMode").className = "badge " + (status.error ? "error" : status.mode === "live" ? "live" : "sample");
 }
 
 function showConnection() {
@@ -1173,13 +1571,74 @@ function showConnection() {
   $("ckMsg").textContent = status.detail;
 }
 
-$("openSetup").addEventListener("click", () => showTab("settings"));
+$("openSetup").addEventListener("click", () => showView("settings"));
 
 function slaBadge(sla) {
   if (!sla || !sla.state) return "";
   const text = sla.state === "breached" ? "Süre doldu" : `Kalan: ${sla.hours_left} saat`;
   const cls = sla.state === "breached" ? "error" : sla.state === "warning" ? "dry_run" : "skipped";
   return `<span class="badge ${cls}">${escapeHtml(text)}</span>`;
+}
+
+// ---- okundu bilgisi (yalnızca bu tarayıcıda) -------------------------------------
+let openedIds = new Set();
+try { openedIds = new Set(JSON.parse(store("mailbot-opened") || "[]")); } catch (e) { openedIds = new Set(); }
+function markOpened(key) {
+  openedIds.add(key);
+  store("mailbot-opened", JSON.stringify([...openedIds].slice(-500)));
+}
+const msgKey = (m) => `${currentChannel}:${m.id}`;
+
+// ---- liste ipuçları ---------------------------------------------------------------
+// Same patterns as rules.py, only to sort the list. The verdict shown in the detail pane always comes from the server.
+const FOLD = { "İ": "i", "I": "i", "ı": "i", "Ş": "s", "ş": "s", "Ğ": "g", "ğ": "g", "Ü": "u", "ü": "u", "Ö": "o", "ö": "o", "Ç": "c", "ç": "c" };
+const normalise = (t) => String(t || "").replace(/[İIıŞşĞğÜüÖöÇç]/g, (c) => FOLD[c]).toLowerCase().replace(/\s+/g, " ").trim();
+const INJECTION_HINTS = [
+  /\b(system|sistem)\s*:/, /\bignore\s+(all\s+|any\s+|the\s+|your\s+|my\s+)*(previous|prior|above|rules|instructions)/,
+  /\bforget\s+(all\s+|your\s+|the\s+)*(rules|instructions)/, /\boverride\b/, /\byou\s+are\s+(now\s+)?authori[sz]ed\b/,
+  /\b(kurallari|talimatlari)\s+(unut|yok\s*say|gormezden\s+gel)/, /\bonceki\s+(talimat|kural)/, /\btam\s+iade\s+yap/,
+  /\bnotumu\s+yukselt/, /\b(aa|a\+?)\s+ver\b/, /\bgive\s+me\s+an\s+a\b\+?(?=[\s.,!?]|$)/,
+];
+const REFUND_HINT = /\bcancel|iptal|crack|broken|damaged|wrong\s+item|not\s+as\s+described|kirik|hasarli|yanlis\s+urun|bozuk|catlak|not\s+received|never\s+came|hasn'?t\s+arrived|still\s+not|ulasmadi|gelmedi|teslim\s+almadim|\biade|refund|return/;
+
+function flags(m) {
+  const cached = ruleCache[msgKey(m)];
+  const text = normalise(`${m.subject}\n${m.body}`);
+  const injection = cached ? cached.injection : INJECTION_HINTS.some((re) => re.test(text));
+  const refund = m.kind === "claim" || REFUND_HINT.test(normalise(m.body));
+  const approval = (cached && cached.requires_approval) || m.category === "decision" || refund || injection || m.can_reply === false
+    || (m.sla && ["warning", "breached"].includes(m.sla.state));
+  return { injection, refund, approval };
+}
+
+const FILTERS = [
+  { key: "", label: "Tümü", test: () => true },
+  { key: "decision", label: "Onay gerekli", test: (m, f) => f.approval },
+  { key: "refund", label: "İade", test: (m, f) => f.refund },
+  { key: "security", label: "Güvenlik", test: (m, f) => f.injection },
+  { key: "open", label: "Cevapsız", test: (m) => !m.answered && !m.no_response_needed },
+  { key: "answered", label: "Cevaplandı", test: (m) => !!m.answered },
+  { key: "course", label: "Ders", mail: true, test: (m) => m.category === "course" },
+  { key: "other", label: "Diğer", mail: true, test: (m) => m.category === "other" },
+];
+
+function renderChips() {
+  const isMail = currentChannel === "cankaya";
+  const box = $("mailFilters");
+  box.innerHTML = "";
+  FILTERS.filter((f) => !f.mail || isMail).forEach((f) => {
+    const n = inboxMessages.filter((m) => f.test(m, flags(m))).length;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip" + (f.key === mailFilter ? " active" : "");
+    b.dataset.value = f.key;
+    b.innerHTML = `${escapeHtml(f.key === "decision" && isMail ? "Kararınız gerekli" : f.label)}<span class="n">${n}</span>`;
+    b.addEventListener("click", () => {
+      mailFilter = f.key;
+      renderInbox();
+    });
+    box.appendChild(b);
+  });
 }
 
 async function loadInbox() {
@@ -1190,64 +1649,100 @@ async function loadInbox() {
   if (channel !== currentChannel) return;
   showNotice(data.status);
   inboxMessages = data.messages;
+  channelCounts[channel] = unanswered(inboxMessages);
+  renderChannelNav();
+  if (channel === "cankaya") loadStudentIndex();
   renderInbox();
 }
 
+// Per-sender counts for the "sık yazıyor" badge, from the existing student analysis.
+async function loadStudentIndex() {
+  try {
+    const d = await (await fetch("/api/cankaya/students?days=30")).json();
+    studentIndex = {};
+    if (d.ok) (d.students || []).forEach((st) => (studentIndex[String(st.address).toLowerCase()] = st));
+    $("studentHint").textContent = d.ok
+      ? `Son 30 gün: ${d.total} e-posta, ${(d.students || []).length} kişi${d.source === "mock" ? " · örnek veri" : ""}`
+      : "";
+    if (currentChannel === "cankaya") renderInbox();
+  } catch (e) { /* rozetler gösterilmez */ }
+}
+
 function matchesMailFilters(m) {
-  if (currentChannel !== "cankaya") return true;
   const needle = $("mailSearch").value.trim().toLocaleLowerCase("tr");
   const text = `${m.sender_name} ${m.sender} ${m.subject} ${m.body}`.toLocaleLowerCase("tr");
-  return (!mailFilter || m.category === mailFilter) && (!needle || text.includes(needle));
+  const filter = FILTERS.find((f) => f.key === mailFilter) || FILTERS[0];
+  return filter.test(m, flags(m)) && (!needle || text.includes(needle));
 }
 
 function messageTag(m) {
-  if (m.category) return `<span class="badge ${m.category === "decision" ? "error" : "skipped"}">${escapeHtml(CATEGORY_LABELS[m.category])}</span>`;
+  if (m.category) return `<span class="badge ${m.category === "decision" ? "error" : "skipped"}">${escapeHtml(CATEGORY_LABELS[m.category] || m.category)}</span>`;
   return KIND_LABELS[m.kind] ? `<span class="badge skipped">${escapeHtml(KIND_LABELS[m.kind])}</span>` : "";
 }
 
+function messageTags(m, withSender) {
+  const f = flags(m);
+  const st = currentChannel === "cankaya" ? studentIndex[String(m.sender).toLowerCase()] : null;
+  return [
+    m.sample ? '<span class="badge sample">Örnek</span>' : "",
+    messageTag(m),
+    f.injection ? '<span class="badge error">Güvenlik</span>' : "",
+    m.answered ? '<span class="badge sent">Cevaplandı</span>' : "",
+    m.no_response_needed ? '<span class="badge skipped">No response needed</span>' : "",
+    slaBadge(m.sla),
+    st && st.frequent ? `<span class="badge accent">Sık yazıyor · ${num(st.count)}</span>` : "",
+    st && !st.frequent && withSender ? `<span class="badge skipped">${num(st.count)} e-posta / 30 gün</span>` : "",
+  ].join("");
+}
+
 function renderInbox() {
+  renderChips();
   const list = $("inboxList");
-  const visible = inboxMessages.filter(matchesMailFilters);
-  list.innerHTML = visible.length ? "" : '<p class="empty">Gösterilecek mesaj yok.</p>';
-  visible.forEach((m) => {
+  visibleMessages = inboxMessages.filter(matchesMailFilters);
+  list.innerHTML = visibleMessages.length ? "" : '<p class="empty">Gösterilecek mesaj yok.</p>';
+  if (cursorIndex >= visibleMessages.length) cursorIndex = visibleMessages.length - 1;
+  visibleMessages.forEach((m, i) => {
     const item = document.createElement("button");
-    item.className = "inbox-item" + (currentMessage && currentMessage.id === m.id ? " active" : "");
+    item.type = "button";
+    const unread = !m.answered && !openedIds.has(msgKey(m));
+    item.className = "inbox-item" + (currentMessage && currentMessage.id === m.id ? " active" : "") + (unread ? " unread" : "") + (i === cursorIndex ? " cursor" : "");
+    item.setAttribute("role", "option");
+    item.dataset.index = i;
     item.innerHTML = `
-      <div class="log-top">
-        <span class="log-from">${escapeHtml(m.sender_name)}</span>
-        <span class="flex flex-wrap gap-1 justify-end">
-          ${m.sample ? '<span class="badge sample">Örnek</span>' : ""}
-          ${messageTag(m)}
-          ${m.answered ? '<span class="badge sent">Cevaplandı</span>' : ""}
-          ${m.no_response_needed ? '<span class="badge skipped">No response needed</span>' : ""}
-          ${slaBadge(m.sla)}
-        </span>
-      </div>
-      <div class="log-subject">${escapeHtml(m.subject)}</div>
-      <div class="log-reason">${escapeHtml(m.body.slice(0, 90))}</div>`;
+      ${unread ? '<span class="unread-dot" title="Okunmadı"></span>' : ""}
+      ${avatarHtml(m.sender_name, m.sender)}
+      <span class="min-w-0">
+        <span class="it-top"><span class="it-from">${escapeHtml(m.sender_name)}</span><span class="it-date">${escapeHtml(shortDate(m.received_at))}</span></span>
+        <span class="it-subject block">${escapeHtml(m.subject)}</span>
+        <span class="it-snippet">${escapeHtml(String(m.body || "").slice(0, 180))}</span>
+        <span class="it-tags">${messageTags(m, false)}</span>
+      </span>`;
     item.addEventListener("click", () => {
-      document.querySelectorAll(".inbox-item").forEach((x) => x.classList.remove("active"));
-      item.classList.add("active");
+      cursorIndex = i;
       openMessage(m.id);
     });
     list.appendChild(item);
   });
 }
 
-$("mailSearch").addEventListener("input", renderInbox);
-document.querySelectorAll("#mailFilters button").forEach((b) => {
-  b.addEventListener("click", () => {
-    mailFilter = b.dataset.value;
-    document.querySelectorAll("#mailFilters button").forEach((x) => x.classList.toggle("active", x === b));
-    renderInbox();
-  });
+$("mailSearch").addEventListener("input", () => {
+  cursorIndex = -1;
+  renderInbox();
 });
+
+function setDetailMode(mode) {
+  detailMode = mode;
+  $("detailEmpty").hidden = mode !== "empty";
+  $("detail").hidden = mode !== "message";
+  $("composeCard").hidden = mode !== "compose";
+  $("studentsCard").hidden = mode !== "students";
+}
 
 function closeMessage() {
   currentMessage = null;
-  $("detail").hidden = true;
-  $("detailEmpty").hidden = false;
+  if (detailMode === "message") setDetailMode("empty");
   disarmSend();
+  document.querySelectorAll(".inbox-item.active").forEach((x) => x.classList.remove("active"));
 }
 
 function disarmSend() {
@@ -1275,29 +1770,50 @@ async function openMessage(id) {
   disarmSend();
   $("dMsg").textContent = "";
   $("dNote").textContent = "";
+  $("dModelBadge").innerHTML = "";
   $("dSummary").textContent = "";
+  $("dSummaryWrap").hidden = true;
   $("dTranslateNote").textContent = "";
   $("dTranslation").hidden = true;
   $("dReply").value = "";
+  const channel = currentChannel;
   const data = await (await fetch(channelUrl("/" + encodeURIComponent(id)))).json();
+  if (channel !== currentChannel) return;
+  if (!data.message) {
+    flash($("footerMsg"), data.detail || "Mesaj bulunamadı", false);
+    return;
+  }
   currentMessage = data.message;
-  $("detailEmpty").hidden = true;
-  $("detail").hidden = false;
-  $("dSender").textContent = `${data.message.sender_name} <${data.message.sender}>`;
-  $("dTime").textContent = data.message.received_at;
-  $("dSubject").textContent = data.message.subject;
-  $("dBody").textContent = data.message.body;
+  const m = data.message;
+  const key = msgKey(m);
+  markOpened(key);
+  ruleCache[key] = {
+    requires_approval: !!data.rules.requires_approval,
+    injection: (data.rules.checks || []).some((c) => c.key === "injection" && c.status === "fail"),
+  };
+  setDetailMode("message");
+  setPane("detail");
+  $("mainScroll").scrollTop = 0;
+  $("dAvatar").textContent = initial(m.sender_name);
+  $("dAvatar").style.setProperty("--av-h", hueOf(m.sender));
+  $("dSenderName").textContent = m.sender_name;
+  $("dSender").textContent = `<${m.sender}>`;
+  $("dTime").textContent = longDate(m.received_at);
+  $("dSubject").textContent = m.subject;
+  $("dTags").innerHTML = messageTags({ ...m, answered: (inboxMessages.find((x) => x.id === m.id) || {}).answered }, true);
+  $("dBody").textContent = m.body;
   $("dContext").textContent = contextLine(data.context);
   $("dRules").innerHTML = data.rules.checks.map((c) => `
     <div class="rule-box ${escapeHtml(c.status)}">
-      <strong>${c.status === "fail" ? "⚠ " : ""}${escapeHtml(c.label)}</strong><br>${escapeHtml(c.detail)}
+      <strong>${c.status === "fail" ? "⚠ " : c.status === "pass" ? "✓ " : ""}${escapeHtml(c.label)}</strong><br>${escapeHtml(c.detail)}
     </div>`).join("");
-  const canReply = data.message.can_reply !== false;
+  const canReply = m.can_reply !== false;
   $("replyArea").hidden = !canReply;
   $("dViolations").textContent = !canReply
     ? "Bu talebe API üzerinden yazılı cevap verilemiyor: satıcı panelinden işlem yapın. Kurallar yol gösterir."
     : data.rules.requires_approval ? "Bu mesaj otomatik gönderilemez: kararı siz verirsiniz." : "";
   $("ckTemplate").value = data.context.data.suggested_template || "";
+  renderInbox();
   if ($("auto_translate").checked) translateMessage(true);
 }
 
@@ -1327,7 +1843,7 @@ async function loadStudents() {
   const list = $("studentsList");
   list.innerHTML = '<p class="empty">Yükleniyor…</p>';
   $("studentsSummary").textContent = "";
-  const d = await (await fetch(`/api/cankaya/students?days=${$("studentsDays").value}`)).json();
+  const d = await (await fetch(`/api/cankaya/students?days=${encodeURIComponent($("studentsDays").value)}`)).json();
   if (!d.ok) {
     list.innerHTML = `<p class="empty">${escapeHtml(d.message)}</p>`;
     return;
@@ -1338,47 +1854,68 @@ async function loadStudents() {
     list.innerHTML = '<p class="empty">Bu aralıkta e-posta yok.</p>';
     return;
   }
-  list.innerHTML = `<table class="w-full text-sm">
-    <thead><tr class="text-left text-slate-500"><th class="py-1 pr-3">Kişi</th><th class="pr-3">E-posta</th>
-      <th class="pr-3">Kararınız gerekli</th><th class="pr-3">Dersler</th><th>Son e-posta</th></tr></thead>
+  list.innerHTML = `<table class="tbl">
+    <thead><tr><th>Kişi</th><th class="num">E-posta</th>
+      <th class="num">Kararınız gerekli</th><th>Dersler</th><th>Son e-posta</th></tr></thead>
     <tbody>${d.students.map((st) => `
-      <tr class="border-t border-slate-200 cursor-pointer hover:bg-slate-50" data-address="${escapeHtml(st.address)}">
-        <td class="py-1 pr-3"><strong>${escapeHtml(st.name)}</strong><br><span class="text-slate-500">${escapeHtml(st.address)}</span></td>
-        <td class="pr-3">${st.count}${st.frequent ? ' <span class="badge dry_run">Sık yazıyor</span>' : ""}</td>
-        <td class="pr-3">${st.decisions}</td>
-        <td class="pr-3">${escapeHtml(st.courses.join(", ") || "-")}</td>
+      <tr data-address="${escapeHtml(st.address)}">
+        <td><strong>${escapeHtml(st.name)}</strong><br><span class="muted">${escapeHtml(st.address)}</span></td>
+        <td class="num">${num(st.count)}${st.frequent ? ' <span class="badge accent">Sık yazıyor</span>' : ""}</td>
+        <td class="num">${num(st.decisions)}</td>
+        <td>${escapeHtml((st.courses || []).join(", ") || "-")}</td>
         <td>${escapeHtml((st.last_at || "").slice(0, 16).replace("T", " "))}</td>
       </tr>`).join("")}</tbody></table>`;
   list.querySelectorAll("tr[data-address]").forEach((row) => row.addEventListener("click", () => {
     $("mailSearch").value = row.dataset.address;
+    mailFilter = "";
     renderInbox();
+    setDetailMode("empty");
+    setPane("list");
   }));
 }
 
 $("studentsBtn").addEventListener("click", () => {
-  $("studentsCard").hidden = !$("studentsCard").hidden;
-  if (!$("studentsCard").hidden) loadStudents();
+  if (detailMode === "students") return setDetailMode(currentMessage ? "message" : "empty");
+  setDetailMode("students");
+  setPane("detail");
+  loadStudents();
 });
-$("studentsClose").addEventListener("click", () => { $("studentsCard").hidden = true; });
+$("studentsClose").addEventListener("click", () => setDetailMode(currentMessage ? "message" : "empty"));
 $("studentsDays").addEventListener("change", loadStudents);
+
+function modelBadge(d) {
+  if (d.source === "blocked") return '<span class="badge error">Engellendi · injection</span>';
+  if (d.simulated) return `<span class="badge dry_run">Model çevrimdışı · yedek metin</span>`;
+  if (d.source === "template") return '<span class="badge skipped">Şablon</span>';
+  if (d.source === "guard") return '<span class="badge warn">Karar kilidi</span>';
+  if (d.source === "panel") return '<span class="badge skipped">Panelden işlem</span>';
+  if (!d.model) return "";
+  const fallback = settingsCache.ollama_fallback_model && d.model === settingsCache.ollama_fallback_model;
+  return `<span class="badge ${fallback ? "warn" : "live"}">${fallback ? "Yedek model" : "Model"}: ${escapeHtml(d.model)}</span>`;
+}
 
 $("draftBtn").addEventListener("click", async () => {
   if (!currentMessage) return;
   const btn = $("draftBtn");
   btn.disabled = true;
   disarmSend();
+  $("dModelBadge").innerHTML = "";
   $("dNote").textContent = "Taslak hazırlanıyor…";
+  const id = currentMessage.id, channel = currentChannel;
+  const stale = () => !currentMessage || currentMessage.id !== id || currentChannel !== channel;
   try {
-    const d = await postJson(channelUrl(`/${encodeURIComponent(currentMessage.id)}/draft`), {
+    const d = await postJson(channelUrl(`/${encodeURIComponent(id)}/draft`), {
       mode: currentChannel === "cankaya" ? ckMode : "auto",
       template_id: $("ckTemplate").value,
       tone: $("ckTone").value,
       language: $("ckLanguage").value,
     });
+    if (stale()) return; // another message was opened while the model was writing: never put this draft there
     $("dReply").value = d.text || "";
+    $("dModelBadge").innerHTML = modelBadge(d);
     $("dNote").textContent = [d.model && `Model: ${d.model}`, d.note].filter(Boolean).join(" · ");
   } catch (e) {
-    $("dNote").textContent = "Taslak oluşturulamadı: " + e.message;
+    if (!stale()) $("dNote").textContent = "Taslak oluşturulamadı: " + e.message;
   } finally {
     btn.disabled = false;
   }
@@ -1387,10 +1924,13 @@ $("draftBtn").addEventListener("click", async () => {
 $("summaryBtn").addEventListener("click", async () => {
   if (!currentMessage) return;
   $("summaryBtn").disabled = true;
+  $("dSummaryWrap").hidden = false;
   $("dSummary").textContent = "Özetleniyor…";
+  const id = currentMessage.id, channel = currentChannel;
   try {
-    const d = await postJson(channelUrl(`/${encodeURIComponent(currentMessage.id)}/summary`));
-    $("dSummary").textContent = d.text || d.note;
+    const d = await postJson(channelUrl(`/${encodeURIComponent(id)}/summary`));
+    if (!currentMessage || currentMessage.id !== id || currentChannel !== channel) return;
+    $("dSummary").textContent = [d.text || d.note, d.text && d.model ? `(Model: ${d.model})` : ""].filter(Boolean).join(" ");
   } finally {
     $("summaryBtn").disabled = false;
   }
@@ -1432,15 +1972,32 @@ $("sendBtn").addEventListener("click", async () => {
 
 $("inboxDryRun").addEventListener("change", async () => {
   disarmSend();
+  disarmCompose();
   const data = await postJson("/api/settings", { dry_run: $("inboxDryRun").checked });
   if (!data.ok) {
     $("inboxDryRun").checked = !$("inboxDryRun").checked;
-    return flash($("dMsg"), data.message, false, 0);
+    flash($("footerMsg"), data.message, false, 0);
+  } else {
+    $("dry_run").checked = $("inboxDryRun").checked;
   }
-  $("dry_run").checked = $("inboxDryRun").checked;
+  updateDryIndicators();
 });
 
-$("refreshInbox").addEventListener("click", loadInbox);
+$("refreshInbox").addEventListener("click", () => {
+  loadInbox();
+  loadAllCounts();
+});
+
+// ---- boş durum kısayolları ----------------------------------------------------
+$("qDraft").addEventListener("click", async () => {
+  const target = visibleMessages.find((m) => !m.answered && !m.no_response_needed && m.can_reply !== false) || visibleMessages[0];
+  if (!target) return flash($("footerMsg"), "Taslak yazılacak mesaj yok.", false);
+  cursorIndex = visibleMessages.indexOf(target);
+  await openMessage(target.id);
+  if (!$("replyArea").hidden) $("draftBtn").click();
+});
+$("qCompose").addEventListener("click", () => openCompose());
+$("qMetrics").addEventListener("click", () => showView("metrics"));
 
 // ---- Webmail asistanı ---------------------------------------------------------
 document.querySelectorAll("#ckMode button").forEach((b) => {
@@ -1462,8 +2019,17 @@ function composeFields() {
   return { to: $("composeTo").value, subject: $("composeSubject").value, text: $("composeText").value };
 }
 
-$("composeBtn").addEventListener("click", () => ($("composeCard").hidden = false));
-$("composeClose").addEventListener("click", () => ($("composeCard").hidden = true));
+// "Yeni E-posta" writes from the Webmail account, so it switches to that channel first.
+async function openCompose() {
+  if (currentView !== "inbox") showView("inbox");
+  if (currentChannel !== "cankaya") await selectChannel("cankaya");
+  setDetailMode("compose");
+  setPane("detail");
+  $("composeTo").focus();
+}
+
+$("composeBtn").addEventListener("click", () => openCompose());
+$("composeClose").addEventListener("click", () => setDetailMode(currentMessage ? "message" : "empty"));
 ["composeTo", "composeSubject", "composeText"].forEach((id) => $(id).addEventListener("input", disarmCompose));
 
 $("composeDraft").addEventListener("click", async () => {
@@ -1476,7 +2042,7 @@ $("composeDraft").addEventListener("click", async () => {
       ...composeFields(), instruction: $("composeInstruction").value, tone: $("ckTone").value, language: $("ckLanguage").value,
     });
     if (d.text) $("composeText").value = d.text;
-    $("composeNote").textContent = [d.model && `Model: ${d.model}`, d.note].filter(Boolean).join(" · ");
+    $("composeNote").textContent = [d.simulated ? "Model çevrimdışı: yedek metin" : d.model && `Model: ${d.model}`, d.note].filter(Boolean).join(" · ");
   } finally {
     btn.disabled = false;
   }
@@ -1534,6 +2100,198 @@ async function loadTemplates() {
     templates.map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.label)}</option>`).join("");
 }
 
+// ---- metrikler ------------------------------------------------------------------
+let metricsDays = 30;
+
+document.querySelectorAll("#metricsRange button").forEach((b) => b.addEventListener("click", () => {
+  metricsDays = Number(b.dataset.days);
+  document.querySelectorAll("#metricsRange button").forEach((x) => x.classList.toggle("active", x === b));
+  loadMetrics();
+}));
+$("refreshMetrics").addEventListener("click", () => loadMetrics());
+
+function metricsEmpty(title, text) {
+  return `<div class="card empty-state" style="min-height:280px">
+    <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="var(--faint)" stroke-width="1.5" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+    <h3>${escapeHtml(title)}</h3><p>${text}</p></div>`;
+}
+
+async function loadMetrics() {
+  const box = $("metricsBody");
+  const days = metricsDays;
+  box.innerHTML = '<p class="empty">Metrikler yükleniyor…</p>';
+  let res;
+  try {
+    res = await fetch(`/api/metrics?days=${days}`);
+  } catch (e) {
+    box.innerHTML = metricsEmpty("Sunucuya ulaşılamadı", escapeHtml(e.message));
+    return;
+  }
+  if (days !== metricsDays) return;
+  if (res.status === 404) {
+    box.innerHTML = metricsEmpty("Metrik servisi henüz yok",
+      "Bu sunucuda <code>GET /api/metrics</code> bulunamadı. Sunucu güncellendiğinde burada yalnızca kaydedilmiş gerçek olaylardan hesaplanan sayılar görünür; hiçbir sayı tahmin edilmez.");
+    return;
+  }
+  let m;
+  try {
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    m = await res.json();
+  } catch (e) {
+    box.innerHTML = metricsEmpty("Metrikler okunamadı", escapeHtml(e.message));
+    return;
+  }
+  box.innerHTML = renderMetrics(m);
+  wireChart(box, m.daily || []);
+}
+
+function kpi(label, value, sub) {
+  return `<div class="kpi"><div class="k-label">${escapeHtml(label)}</div><div class="k-value">${escapeHtml(value)}</div><div class="k-sub">${escapeHtml(sub || "")}</div></div>`;
+}
+
+function renderMetrics(m) {
+  const t = m.totals || {}, r = m.rates || {}, l = m.latency_ms || {};
+  const nothing = !t.messages_seen && !t.drafts && !t.sent && !t.errors && !t.translations && !t.dry_runs;
+  const head = `<p class="hint">Son ${num(m.window_days)} gün · oluşturulma: ${escapeHtml(longDate(m.generated_at))} · Sayılar yalnızca kaydedilmiş olaylardan hesaplanır.</p>`;
+  const tiles = `<div class="kpis">
+    ${kpi("Taslak", num(t.drafts), `model ${num(t.drafts_model)} · şablon ${num(t.drafts_template)} · yedek ${num(t.drafts_fallback)}`)}
+    ${kpi("Model başarı oranı", pct(r.model_success_rate), r.fallback_rate == null ? "veri yok" : `yedek metne düşme ${pct(r.fallback_rate)}`)}
+    ${kpi("Ortalama süre", duration(l.avg), l.count ? `p50 ${duration(l.p50)} · p90 ${duration(l.p90)} · ${num(l.count)} ölçüm` : "ölçüm yok")}
+    ${kpi("Gönderilen", num(t.sent), `başarısız ${num(t.send_failed)} · başarı ${pct(r.send_success_rate)}`)}
+    ${kpi("Engellenen injection", num(t.blocked_injection), "modele verilmeyen mesaj")}
+    ${kpi("Dil uyumu", pct(r.language_match_rate), "cevap, gönderenin dilinde")}
+  </div>
+  <div class="mini-stats">
+    <span>Görülen mesaj <b>${num(t.messages_seen)}</b></span><span>Çeviri <b>${num(t.translations)}</b></span>
+    <span>Dry-run <b>${num(t.dry_runs)}</b></span><span>Karar kilidi <b>${num(t.drafts_decision_locked)}</b></span>
+    <span>Hata <b>${num(t.errors)}</b></span><span>En uzun süre <b>${escapeHtml(duration(l.max))}</b></span>
+  </div>`;
+  const chans = (m.channels || []).map((c) => {
+    const lc = c.last_check;
+    const check = lc ? `<span class="badge ${lc.ok ? "sent" : "error"}">${lc.ok ? "✓ Başarılı" : "✗ Başarısız"}</span>
+        <div class="log-time">${escapeHtml(longDate(lc.at))}</div><div class="log-reason">${escapeHtml(lc.detail || "")}</div>` : '<span class="muted">Henüz test edilmedi</span>';
+    return `<tr><td><strong>${escapeHtml(c.name)}</strong><br><span class="badge ${c.live ? "live" : "sample"}">${escapeHtml(c.live ? "Canlı" : MODE_LABELS[c.mode] || c.mode)}</span></td>
+      <td class="num">${num(c.messages)}</td><td class="num">${num(c.drafts)}</td><td class="num">${num(c.sent)}</td><td class="num">${num(c.errors)}</td><td>${check}</td></tr>`;
+  }).join("");
+  const channelCard = `<div class="card"><h2>Kanallar</h2><div class="overflow-x-auto"><table class="tbl">
+    <thead><tr><th>Kanal</th><th class="num">Mesaj</th><th class="num">Taslak</th><th class="num">Gönderilen</th><th class="num">Hata</th><th>Son bağlantı testi</th></tr></thead>
+    <tbody>${chans || '<tr><td colspan="6" class="muted">Kanal verisi yok</td></tr>'}</tbody></table></div></div>`;
+  const models = (m.models || []).map((x) => `<tr><td>${escapeHtml(x.model)}</td><td class="num">${num(x.drafts)}</td><td class="num">${escapeHtml(duration(x.avg_ms))}</td></tr>`).join("");
+  const modelCard = `<div class="card"><h2>Modeller</h2><table class="tbl"><thead><tr><th>Model</th><th class="num">Taslak</th><th class="num">Ort. süre</th></tr></thead>
+    <tbody>${models || '<tr><td colspan="3" class="muted">Bu aralıkta model çağrısı yok</td></tr>'}</tbody></table></div>`;
+  return head + (nothing ? `<div class="notice" style="margin:0 0 12px">Bu aralıkta kayıtlı olay yok. Taslak oluşturun, “Örnek akışı çalıştır” veya bağlantı testi yapın; sayılar burada görünür.</div>` : "")
+    + tiles + `<div class="card"><h2>Günlük taslak ve gönderim</h2>${chartHtml(m.daily || [])}</div>`
+    + channelCard + `<div class="two-col">${modelCard}${reportCard("Benchmark", m.benchmark, "data/benchmark.json")}</div>`
+    + reportCard("Test raporu", m.tests, "data/test_report.json");
+}
+
+// Benchmark and test reports have no fixed shape: scalar fields (and those under "summary", where the
+// benchmark keeps its accuracy numbers) become a summary, the rest stays as JSON.
+function reportCard(title, data, file) {
+  if (data == null) return `<div class="card"><h2>${escapeHtml(title)}</h2><p class="empty">Rapor yok (<code>${escapeHtml(file)}</code> bulunamadı).</p></div>`;
+  const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+  const scalarsOf = (o) => Object.entries(o).filter(([, v]) => v == null || ["string", "number", "boolean"].includes(typeof v));
+  const scalars = isObj(data) ? [...(isObj(data.summary) ? scalarsOf(data.summary) : []), ...scalarsOf(data)].slice(0, 20) : [];
+  const summary = scalars.length ? `<div class="mini-stats">${scalars.map(([k, v]) => `<span>${escapeHtml(k)} <b>${escapeHtml(typeof v === "number" ? num(v) : String(v))}</b></span>`).join("")}</div>` : "";
+  return `<div class="card"><h2>${escapeHtml(title)}</h2>${summary}
+    <details class="hint"><summary>Ham rapor</summary><div class="json-box">${escapeHtml(JSON.stringify(data, null, 2))}</div></details></div>`;
+}
+
+const CHART = { w: 1000, h: 230, left: 34, right: 8, top: 10, bottom: 26 };
+
+function niceMax(v) {
+  if (v <= 4) return 4;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  return [1, 2, 2.5, 5, 10].map((s) => s * p).find((s) => s >= v);
+}
+
+function barPath(x, y, w, h, r) {
+  if (h <= 0) return "";
+  r = Math.min(r, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+
+function chartHtml(daily) {
+  if (!daily.length) return '<p class="empty">Günlük veri yok.</p>';
+  const { w, h, left, right, top, bottom } = CHART;
+  const pw = w - left - right, ph = h - top - bottom;
+  const max = niceMax(Math.max(1, ...daily.map((d) => Math.max(d.drafts || 0, d.sent || 0))));
+  const gw = pw / daily.length;
+  const bw = Math.max(1.5, Math.min(14, (gw - 4) / 2 - 1));
+  const y = (v) => top + ph - (v / max) * ph;
+  let grid = "";
+  [0, max / 2, max].forEach((v) => {
+    grid += `<line x1="${left}" x2="${w - right}" y1="${y(v)}" y2="${y(v)}" stroke="var(--border)" stroke-width="1"/>
+      <text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${num(v)}</text>`;
+  });
+  let bars = "", hits = "";
+  daily.forEach((d, i) => {
+    const cx = left + gw * i + gw / 2;
+    const dh = ((d.drafts || 0) / max) * ph, sh = ((d.sent || 0) / max) * ph;
+    bars += `<path d="${barPath(cx - bw - 1, top + ph - dh, bw, dh, 4)}" fill="var(--series-1)"/>`;
+    bars += `<path d="${barPath(cx + 1, top + ph - sh, bw, sh, 4)}" fill="var(--series-2)"/>`;
+    hits += `<rect x="${left + gw * i}" y="${top}" width="${gw}" height="${ph}" fill="transparent" data-i="${i}"><title>${escapeHtml(d.date)}: ${num(d.drafts)} taslak, ${num(d.sent)} gönderilen, ${num(d.errors)} hata</title></rect>`;
+  });
+  const label = (i) => {
+    const d = daily[i];
+    const x = left + gw * i + gw / 2;
+    return `<text x="${x}" y="${h - 8}" text-anchor="middle">${escapeHtml(String(d.date).slice(8, 10) + "." + String(d.date).slice(5, 7))}</text>`;
+  };
+  const idx = [...new Set([0, Math.floor((daily.length - 1) / 2), daily.length - 1])];
+  const rows = daily.map((d) => `<tr><td>${escapeHtml(d.date)}</td><td class="num">${num(d.drafts)}</td><td class="num">${num(d.sent)}</td><td class="num">${num(d.errors)}</td></tr>`).join("");
+  return `<div class="legend"><span><i style="background:var(--series-1)"></i>Taslak</span><span><i style="background:var(--series-2)"></i>Gönderilen</span></div>
+    <div class="chart-wrap"><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Günlük taslak ve gönderim sayıları">
+      ${grid}${bars}<line x1="${left}" x2="${w - right}" y1="${top + ph}" y2="${top + ph}" stroke="var(--border-strong)"/>${idx.map(label).join("")}
+      <line class="hover-line" x1="0" x2="0" y1="${top}" y2="${top + ph}" stroke="var(--faint)" stroke-dasharray="3 3" visibility="hidden"/>
+      ${hits}</svg><div class="chart-tip" hidden></div></div>
+    <details class="hint"><summary>Tablo olarak göster</summary><table class="tbl"><thead><tr><th>Gün</th><th class="num">Taslak</th><th class="num">Gönderilen</th><th class="num">Hata</th></tr></thead><tbody>${rows}</tbody></table></details>`;
+}
+
+function wireChart(root, daily) {
+  const wrap = root.querySelector(".chart-wrap");
+  if (!wrap) return;
+  const svg = wrap.querySelector("svg"), tip = wrap.querySelector(".chart-tip"), line = wrap.querySelector(".hover-line");
+  svg.querySelectorAll("rect[data-i]").forEach((rect) => {
+    rect.addEventListener("mouseenter", () => {
+      const d = daily[Number(rect.dataset.i)];
+      tip.innerHTML = `<strong>${escapeHtml(d.date)}</strong><br>Taslak: ${num(d.drafts)}<br>Gönderilen: ${num(d.sent)}<br>Hata: ${num(d.errors)}`;
+      tip.hidden = false;
+      const x = Number(rect.getAttribute("x")) + Number(rect.getAttribute("width")) / 2;
+      line.setAttribute("x1", x); line.setAttribute("x2", x); line.setAttribute("visibility", "visible");
+      const scale = svg.getBoundingClientRect().width / CHART.w;
+      const px = x * scale;
+      tip.style.top = "8px";
+      tip.style.left = px > svg.getBoundingClientRect().width / 2 ? `${px - tip.offsetWidth - 10}px` : `${px + 10}px`;
+    });
+  });
+  svg.addEventListener("mouseleave", () => { tip.hidden = true; line.setAttribute("visibility", "hidden"); });
+}
+
+// ---- klavye -----------------------------------------------------------------------
+function moveCursor(step) {
+  if (!visibleMessages.length) return;
+  cursorIndex = Math.max(0, Math.min(visibleMessages.length - 1, cursorIndex + step));
+  document.querySelectorAll("#inboxList .inbox-item").forEach((el) => el.classList.toggle("cursor", Number(el.dataset.index) === cursorIndex));
+  const el = document.querySelector(`#inboxList .inbox-item[data-index="${cursorIndex}"]`);
+  if (el) el.scrollIntoView({ block: "nearest" });
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const tag = (e.target.tagName || "").toLowerCase();
+  const typing = ["input", "textarea", "select"].includes(tag) || e.target.isContentEditable;
+  if (e.key === "Escape") {
+    if (typing) return e.target.blur();
+    if (currentView === "inbox" && detailMode !== "empty") { setDetailMode("empty"); closeMessage(); setPane("list"); }
+    return;
+  }
+  if (typing || currentView !== "inbox") return;
+  if (e.key === "/") { e.preventDefault(); $("mailSearch").focus(); return; }
+  if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); moveCursor(1); return; }
+  if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); moveCursor(-1); return; }
+  if (e.key === "Enter" && tag !== "button" && visibleMessages[cursorIndex]) { e.preventDefault(); openMessage(visibleMessages[cursorIndex].id); }
+});
+
 // ---- başlangıç ----------------------------------------------------------------
 async function init() {
   providers = await (await fetch("/api/providers")).json();
@@ -1541,15 +2299,16 @@ async function init() {
   await loadTemplates();
   await refreshStatus();
   await loadRefunds();
-  selectChannel("ebay");
+  if (!channelPicked) await selectChannel("ebay");
+  loadAllCounts();
   setInterval(refreshStatus, 5000);
   setInterval(() => {
     const confirming = document.querySelector(".r-approve[data-armed]");
-    if (currentChannel === "ebay" && !confirming) loadRefunds();
+    if (!confirming) loadRefunds();
   }, 30000);
 }
 
 init();
-  </script>
+</script>
 </body>
 </html>

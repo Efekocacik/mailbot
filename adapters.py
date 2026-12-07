@@ -25,6 +25,7 @@ from ebay import (
     shop_stats,
 )
 from ebay import test_connection as ebay_test_connection
+import metrics
 from llm import local_draft, parse_json
 from marketplaces import (
     TRENDYOL_MIN_ANSWER, AmazonClient, HepsiburadaClient, MarketplaceError, TrendyolClient, parse_date,
@@ -37,7 +38,7 @@ from storage import DATA_DIR
 
 SYLLABUS_FILE = os.path.join(os.path.dirname(__file__), "syllabus.json")
 SYLLABUS_OVERRIDE = "syllabus.json"
-IMAP_HOSTS = ("mail.cankaya.edu.tr", "webmail.cankaya.edu.tr")
+IMAP_HOSTS = ("mail.cankaya.edu.tr",)  # webmail.cankaya.edu.tr is only the Roundcube web page, no IMAP
 IMAP_PORT = 993
 SMTP_PORT = 587
 NET_TIMEOUT = 10
@@ -189,7 +190,8 @@ class BaseChannelAdapter(ABC):
         if detect_injection(text):
             return {**base, "skipped": True, "note": "Prompt injection tespit edildi: mesaj çeviri için de modele verilmedi."}
         key = (self.key, message.id, target, text)
-        if key not in _translations:
+        cached = key in _translations
+        if not cached:
             raw, model, simulated = local_draft(
                 self.settings, TRANSLATE_PROMPT.format(language=LANGUAGE_NAMES[target]),
                 f"Konu: {message.subject}\nMesaj:\n{message.body}", "")
@@ -200,7 +202,7 @@ class BaseChannelAdapter(ABC):
                 _translations.pop(next(iter(_translations)))
             _translations[key] = {"subject": str(data.get("subject") or "").strip(),
                                   "text": str(data.get("text") or raw).strip(), "model": model}
-        return {**base, **_translations[key], "skipped": False, "note": TRANSLATION_NOTE}
+        return {**base, **_translations[key], "skipped": False, "cached": cached, "note": TRANSLATION_NOTE}
 
 
 # ---- marketplaces ---------------------------------------------------------------
@@ -400,6 +402,7 @@ class CommerceAdapter(BaseChannelAdapter):
         if not self.live or not settings.get(f"{self.key}_auto_reply"):
             return 0
         seen, processed = self.storage.get_seen_ids(), 0
+        counted = getattr(self.storage, "record_metrics", True)  # the example run (proof.py) is not real use
         for message in self.fetch_unread_messages():
             marker, answered = f"auto:{self.key}:{message.id}", f"{self.key}:{message.id}"
             if marker in seen or answered in seen or message.no_response_needed or not message.can_reply:
@@ -408,7 +411,11 @@ class CommerceAdapter(BaseChannelAdapter):
             context = self.fetch_context(message.id)
             rules = self.evaluate_rules(message, context)
             entry = {"channel": self.key, "from": message.sender, "subject": message.subject, "snippet": message.body[:200]}
+            started = time.perf_counter()
             draft = None if rules.requires_approval else self.draft(message, context)
+            if draft and counted:
+                metrics.record_draft(self.key, draft, (time.perf_counter() - started) * 1000,
+                                     detect_language(f"{message.subject}\n{message.body}"), route="auto")
             if not draft or not draft["text"] or draft["simulated"]:
                 why = "Satıcı onayı bekliyor" if rules.requires_approval else "Taslak üretilemedi"
                 self.storage.add_log({**entry, "reply_text": "", "status": "skipped", "reason": why, "model": ""})
@@ -416,6 +423,8 @@ class CommerceAdapter(BaseChannelAdapter):
                 result = self.send_reply(message.id, draft["text"], dry_run=bool(settings.get("dry_run")))
                 self.storage.add_log({**entry, "reply_text": draft["text"], "status": result.status if result.ok else "error",
                                       "reason": result.detail, "model": draft["model"]})
+                if counted:
+                    metrics.record_send(self.key, result.status, result.ok, route="auto")
                 if result.status == "sent":
                     self.storage.add_seen_id(answered)
             self.storage.add_seen_id(marker)
@@ -574,11 +583,13 @@ class HepsiburadaAdapter(CommerceAdapter):
                 body=issue.get("lastContent") or "", received_at=issue.get("createdAt") or "", kind="question",
                 sla=self.sla_until(issue.get("expireDate")), meta={"order_number": issue.get("orderNumber")}))
         for claim in client.claims():
+            # model.Claim uses number/claimType/claimDate; the older names are kept as fallbacks.
             name = claim.get("customerName") or "Hepsiburada müşterisi"
             messages.append(MessageContext(
-                id=f"c-{claim.get('claimNumber')}", channel=self.key, sender=name, sender_name=name,
-                subject=f"Talep: {claim.get('type') or ''}", body=claim.get("explanation") or "İade talebi",
-                received_at=claim.get("createdAt") or "", kind="claim", can_reply=False,
+                id=f"c-{claim.get('number') or claim.get('claimNumber')}", channel=self.key, sender=name, sender_name=name,
+                subject=f"Talep: {claim.get('claimType') or claim.get('type') or ''}",
+                body=claim.get("explanation") or "İade talebi",
+                received_at=claim.get("claimDate") or claim.get("createdAt") or "", kind="claim", can_reply=False,
                 meta={"order_number": claim.get("orderNumber")}))
         return messages
 
@@ -793,6 +804,7 @@ COMPOSE_PROMPT = (
     'SADECE şu JSON ile cevap ver: {"reply": "e-posta metni"}'
 )
 DUMMY_ACADEMIC = "Sayın öğrencimiz,\n\nE-postanız bana ulaştı, en kısa sürede dönüş yapacağım.\n\nİyi çalışmalar"
+DUMMY_ACADEMIC_EN = "Dear student,\n\nThank you for your e-mail. I have received it and will reply as soon as I can.\n\nBest regards"
 
 
 def _decode_header(value):
@@ -992,7 +1004,7 @@ class CankayaWebmailAdapter(BaseChannelAdapter):
     def _mailbox(self, address, password):
         custom = (self.settings.get("webmail_host") or "").strip()
         return Mailbox((custom,) if custom else IMAP_HOSTS, address, password, None, self.imap_class, self.smtp_class,
-                       ", kampüs dışı olabilirsiniz")
+                       "; ağınız 993 portunu engelliyor olabilir")
 
     def connect(self, email_address, password):
         self.email, self.error, self._live, self._stats = email_address.strip(), "", {}, {}
@@ -1207,7 +1219,7 @@ class CankayaWebmailAdapter(BaseChannelAdapter):
             f"Hoca: {context.data.get('instructor')}\nDers: {context.data.get('course') or 'belirtilmedi'}\n"
             f"Ders izlencesi: {course}\nGönderen: {message.sender_name}\nKonu: {message.subject}\n"
             f"Gelen e-posta:\n{message.body}",
-            json.dumps({"reply": DUMMY_ACADEMIC}, ensure_ascii=False))
+            json.dumps({"reply": DUMMY_ACADEMIC_EN if language == "en" else DUMMY_ACADEMIC}, ensure_ascii=False))
         data = parse_json(raw) or {}
         return {"text": str(data.get("reply") or raw).strip(), "model": model, "simulated": simulated,
                 "source": "llm", "language": language,

@@ -10,12 +10,13 @@ import urllib.parse
 import urllib.request
 from datetime import datetime, timedelta, timezone
 
+import metrics
 from llm import complete, look_at_image, parse_json
 from rules import detect_injection
 
-# The spec lists apiz.ebay.com as the production host for the Fulfillment API (orders + issue_refund).
+# Orders, shipping_fulfillment and issue_refund are served on api.(sandbox.)ebay.com; apiz only serves payment_dispute.
 HOSTS = {
-    "production": {"api": "https://api.ebay.com", "fulfillment": "https://apiz.ebay.com"},
+    "production": {"api": "https://api.ebay.com", "fulfillment": "https://api.ebay.com"},
     "sandbox": {"api": "https://api.sandbox.ebay.com", "fulfillment": "https://api.sandbox.ebay.com"},
 }
 SCOPES = [
@@ -575,6 +576,8 @@ class EbayProcessor:
                 self._handle(conv, latest, buyer, key)
             except Exception as e:
                 # Not marked seen, so it is retried on the next check.
+                if not getattr(e, "counted", False):
+                    metrics.record("error", channel="ebay", ok=False, detail=type(e).__name__)
                 self._log(buyer, conv, latest, status="error", reason=str(e))
         return processed
 
@@ -625,13 +628,16 @@ class EbayProcessor:
             notes.append("Eşleşen sipariş bulunamadı")
 
         system_prompt, user_message = build_prompts(self.settings, buyer, history, order)
+        started = time.perf_counter()
         text, model = complete(self.settings, system_prompt, user_message)
+        ms = (time.perf_counter() - started) * 1000
         decision = parse_json(text)
         if decision is None:
             raise RuntimeError("Yapay zeka cevabı ayrıştırılamadı")
         if decision.get("reason"):
             notes.insert(0, str(decision["reason"]))
         injection = detect_injection(latest.get("messageBody"))
+        metrics.record_draft("ebay", {"source": "llm", "text": text, "model": model}, ms, route="auto")
         if injection:
             # Code decides: a manipulation attempt can never lead to a refund, whatever the model said.
             decision["refund"] = {"recommend": False}
@@ -661,12 +667,19 @@ class EbayProcessor:
             return
 
         if self.settings.get("dry_run"):
+            metrics.record_send("ebay", "dry_run", True, route="auto")
             self._log(buyer, conv, latest, status="dry_run", model=model, reply_text=reply,
                       reason=" · ".join(notes + ["Deneme modu: mesaj gönderilmedi"]))
             self.storage.add_seen_id(seen_key)
             return
 
-        self.client.send_message(conv_id, reply)
+        try:
+            self.client.send_message(conv_id, reply)
+        except Exception as e:
+            metrics.record_send("ebay", "failed", False, route="auto")
+            e.counted = True  # check() must not count the same failure again as an error
+            raise
+        metrics.record_send("ebay", "sent", True, route="auto")
         self.storage.add_seen_id(seen_key)
         try:
             self.client.mark_read(conv_id)

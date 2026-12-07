@@ -2,6 +2,7 @@ import hashlib
 import os
 import re
 import secrets
+import time
 from urllib.parse import urlparse
 
 import uvicorn
@@ -12,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
 
-from adapters import ACADEMIC_TEMPLATES, MarketplaceError, build_adapters  # noqa: E402
+from adapters import ACADEMIC_TEMPLATES, MarketplaceError, build_adapters, detect_language  # noqa: E402
 from bot import EmailBot  # noqa: E402
 from ebay import (  # noqa: E402
     REFUND_REASONS, EbayProcessor, approve_refund, build_prompts, gather_evidence, missing_ebay_config,
@@ -20,8 +21,9 @@ from ebay import (  # noqa: E402
 )
 from ebay import test_connection as ebay_test_connection  # noqa: E402
 from llm import PROVIDERS, complete, generate_reply, missing_config, ollama_models, parse_json  # noqa: E402
-from storage import DEMO_MODE, PROVIDER_PRESETS, Storage  # noqa: E402
+from storage import DEMO_MODE, PROVIDER_PRESETS, SECRET_FIELDS, Storage  # noqa: E402
 import demo  # noqa: E402
+import metrics  # noqa: E402
 import proof  # noqa: E402
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -37,6 +39,8 @@ bot = EmailBot(storage)
 adapters = build_adapters(storage)
 bot.channels = [a for key, a in adapters.items() if key in ("trendyol", "hepsiburada", "amazon")]
 confirmations = {}
+metrics.secret_values = lambda: metrics.secret_strings(storage.get_settings(), SECRET_FIELDS)
+fetch_errors = {}  # last fetch error per channel, so a failing channel is counted once, not on every refresh
 if DEMO_MODE:
     demo.seed(storage)
 proof.seed(storage)
@@ -123,6 +127,11 @@ def logs(channel: str = ""):
     return storage.get_logs(channel=channel or None)
 
 
+@app.get("/api/metrics")
+def get_metrics(days: int = 30):
+    return metrics.summarize(max(1, min(days, 365)), adapters)
+
+
 @app.get("/api/providers")
 def providers():
     return PROVIDERS
@@ -171,6 +180,14 @@ def channels():
 def channel_messages(channel: str):
     adapter = _adapter(channel)
     messages = adapter.fetch_unread_messages()
+    error = getattr(adapter, "error", "") if adapter.status()["mode"] == "live" else ""  # samples are not a failure
+    error = metrics.short_detail(error)
+    if error and fetch_errors.get(channel) != error:
+        metrics.record("fetch", channel=channel, count=0, ids=[], ok=False, detail=error)
+    elif not error:
+        # The ids let /api/metrics count distinct messages; repeated refreshes add nothing.
+        metrics.record("fetch", channel=channel, count=len(messages), ids=[m.id for m in messages], ok=True)
+    fetch_errors[channel] = error
     seen = storage.get_seen_ids()
     return {
         "status": adapter.status(),
@@ -190,8 +207,12 @@ def channel_message(channel: str, message_id: str):
 def channel_draft(channel: str, message_id: str, data: dict = Body(default={})):
     adapter, message = _message(channel, message_id)
     context = adapter.fetch_context(message_id)
-    return {"ok": True, **adapter.draft(message, context, data.get("mode", "auto"), data.get("template_id", ""),
-                                        tone=data.get("tone", ""), language=data.get("language", ""))}
+    started = time.perf_counter()
+    result = adapter.draft(message, context, data.get("mode", "auto"), data.get("template_id", ""),
+                           tone=data.get("tone", ""), language=data.get("language", ""))
+    metrics.record_draft(channel, result, (time.perf_counter() - started) * 1000,
+                         detect_language(f"{message.subject}\n{message.body}"))
+    return {"ok": True, **result}
 
 
 @app.post("/api/channels/{channel}/messages/{message_id}/summary")
@@ -206,7 +227,10 @@ def channel_summary(channel: str, message_id: str):
 def channel_translate(channel: str, message_id: str, data: dict = Body(default={})):
     adapter, message = _message(channel, message_id)
     target = data.get("target") or storage.get_settings().get("translate_target") or "tr"
-    return {"ok": True, **adapter.translate(message, target)}
+    result = adapter.translate(message, target)
+    metrics.record("translate", channel=channel, target=result.get("target", ""), source_language=result.get("source", ""),
+                   skipped=bool(result.get("skipped")), cached=bool(result.get("cached")), model=result.get("model") or "")
+    return {"ok": True, **result}
 
 
 @app.post("/api/channels/{channel}/messages/{message_id}/dry-run")
@@ -217,6 +241,7 @@ def channel_dry_run(channel: str, message_id: str, data: dict = Body(default={})
         return {"ok": False, "message": "Önce bir cevap metni oluşturun."}
     result = adapter.send_reply(message_id, text, dry_run=True)
     _log_reply(adapter, message, text, result)
+    metrics.record("dry_run", channel=channel, status=result.status, ok=result.ok)
     return result.to_dict()
 
 
@@ -264,6 +289,7 @@ def channel_send(channel: str, message_id: str, data: dict = Body(default={})):
         return {"ok": False, "status": "failed", "detail": "Bu mesaja zaten cevap verildi."}
     result = adapter.send_reply(message_id, text, dry_run=bool(storage.get_settings().get("dry_run")))
     _log_reply(adapter, message, text, result)
+    metrics.record_send(channel, result.status, result.ok)
     if result.status == "sent":
         storage.add_seen_id(_answer_key(channel, message_id))
     return result.to_dict()
@@ -274,11 +300,14 @@ def channel_test(channel: str):
     """Talks to the real service with the saved keys."""
     adapter = _adapter(channel)
     if channel != "cankaya" and not adapter.live:
-        return {"ok": False, "message": f"Önce şunları kaydedin: {', '.join(adapter.missing())}."}
-    try:
-        return {"ok": True, "message": adapter.test_connection()}
-    except (MarketplaceError, ConnectionError, RuntimeError) as e:
-        return {"ok": False, "message": str(e)}
+        result = {"ok": False, "message": f"Önce şunları kaydedin: {', '.join(adapter.missing())}."}
+    else:
+        try:
+            result = {"ok": True, "message": adapter.test_connection()}
+        except (MarketplaceError, ConnectionError, RuntimeError) as e:
+            result = {"ok": False, "message": str(e)}
+    metrics.record("check", channel=channel, ok=result["ok"], detail=metrics.short_detail(result["message"]))
+    return result
 
 
 @app.post("/api/channels/{channel}/proof")
@@ -328,7 +357,10 @@ def compose_draft(data: dict = Body(default={})):
     if not instruction:
         return {"ok": False, "note": "Önce ne yazmak istediğinizi anlatın."}
     to, subject, _ = _compose_fields(data)
-    return {"ok": True, **adapters["cankaya"].compose(to, subject, instruction, data.get("tone", ""), data.get("language", ""))}
+    started = time.perf_counter()
+    result = adapters["cankaya"].compose(to, subject, instruction, data.get("tone", ""), data.get("language", ""))
+    metrics.record_draft("cankaya", result, (time.perf_counter() - started) * 1000, route="compose")
+    return {"ok": True, **result}
 
 
 @app.post("/api/cankaya/compose/prepare")
@@ -351,6 +383,7 @@ def compose_send(data: dict = Body(default={})):
     result = adapter.send_new(to, subject, text, dry_run=bool(storage.get_settings().get("dry_run")))
     storage.add_log({"channel": "cankaya", "from": to, "subject": subject, "snippet": "", "reply_text": text,
                      "status": result.status if result.ok else "error", "reason": result.detail, "model": ""})
+    metrics.record_send("cankaya", result.status, result.ok, route="compose")
     return result.to_dict()
 
 

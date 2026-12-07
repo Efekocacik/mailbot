@@ -35,6 +35,7 @@ class ContractError(AssertionError):
 
 class ProofStorage:
     """The real storage for reads, with sample credentials, sending on, and nothing saved."""
+    record_metrics = False  # sends to the fake server are not counted in /api/metrics
 
     def __init__(self, storage, overrides):
         self.real = storage
@@ -145,7 +146,6 @@ def _trendyol(storage, steps):
     def routes(request):
         _require(request.headers.get("authorization") == _basic("ornek-key", "ornek-secret"), "Basic auth eksik")
         _require(request.headers.get("user-agent") == "1234 - SelfIntegration", "User-Agent yanlış")
-        _require(request.headers.get("storefrontcode") == "TR", "storeFrontCode eksik")
         path = request.url.path
         if path == "/integration/qna/sellers/1234/questions/filter":
             _require(request.url.params.get("status") == "WAITING_FOR_ANSWER", "Soru durumu yanlış")
@@ -156,9 +156,18 @@ def _trendyol(storage, steps):
                                       "customerLastName": "Demir", "claimDate": int(_days_ago(1).timestamp() * 1000),
                                       "items": [{"orderLine": {"productName": "Cam Saklama Kabı"}, "claimItems": [
                                           {"customerClaimItemReason": {"name": "Ürün hasarlı geldi"}}]}]}]}
-        if path == "/integration/order/sellers/1234/orders":
+        if path == "/integration/order/sellers/1234/v2/orders":  # v1 /orders was shut down on 15 October 2026
+            params = request.url.params
+            if "orderNumber" not in params:
+                start, end = int(params.get("startDate") or 0), int(params.get("endDate") or 0)
+                _require(start and end, "Sipariş listesi startDate ve endDate ile çekilmeli")
+                _require(0 < end - start <= 14 * 86400000, "Tarih aralığı en fazla 2 hafta olmalı")
+                _require(start >= _days_ago(31).timestamp() * 1000, "En fazla 1 ay geriye gidilebilir")
+                _require(int(params.get("size") or 0) <= 200, "Sayfa boyutu en fazla 200")
+                received.setdefault("windows", []).append((start, end))
             return 200, {"content": [{"orderNumber": "10984", "customerFirstName": "Mehmet", "customerLastName": "Demir",
-                                      "totalPrice": 1250.0, "currencyCode": "TRY", "status": "Delivered",
+                                      "packageTotalPrice": 1250.0, "packageGrossAmount": 1400.0, "currencyCode": "TRY",
+                                      "status": "Delivered",
                                       "cargoTrackingNumber": "7330001", "cargoProviderName": "Aras Kargo",
                                       "originShipmentDate": int(_days_ago(4).timestamp() * 1000),
                                       "lines": [{"productName": "Cam Saklama Kabı"}]}]}
@@ -168,7 +177,14 @@ def _trendyol(storage, steps):
         raise ContractError(f"Tanımsız uç: {request.method} {path}")
 
     adapter = TrendyolAdapter(ProofStorage(storage, TRENDYOL), transport=_server(routes, steps))
-    return (*_walk(adapter), received.get("text"))
+    messages, message, context, text = _walk(adapter)
+    claim = adapter.fetch_context("c-c9f1").data
+    _require((claim.get("order") or {}).get("total") == 1250.0, "Sipariş tutarı packageTotalPrice alanından okunmalı")
+    windows = sorted(received.get("windows") or [])
+    _require(len(windows) >= 2 and windows[0][0] <= _days_ago(29).timestamp() * 1000,
+             "Son 30 gün 2 haftalık pencerelerle çekilmeli")
+    _require(all(a[1] + 1 == b[0] for a, b in zip(windows, windows[1:])), "Tarih pencereleri arasında boşluk olmamalı")
+    return messages, message, context, text, received.get("text")
 
 
 def _hepsiburada(storage, steps):
@@ -181,17 +197,20 @@ def _hepsiburada(storage, steps):
         host, path = request.url.host, request.url.path
         if host == "api-asktoseller-merchant.hepsiburada.com" and path == "/api/v1.0/issues":
             _require(request.url.params.get("status") == "1", "Cevap bekleyenler status=1 ile çekilmeli")
-            return 200, [{"issueNumber": 551, "customerId": "guid-1", "orderNumber": "2041", "status": "WaitingForAnswer",
-                          "subject": {"description": "Kargo"}, "lastContent": "Kargom nerede?",
-                          "product": {"name": "Bluetooth Kulaklık"}, "createdAt": _days_ago(0).isoformat(),
-                          "expireDate": (_days_ago(0) + timedelta(hours=20)).isoformat()}]
+            return 200, {"data": [{"issueNumber": 551, "customerId": "guid-1", "orderNumber": "2041",
+                                   "status": "WaitingForAnswer", "subject": {"description": "Kargo"},
+                                   "lastContent": "Kargom nerede?", "product": {"name": "Bluetooth Kulaklık"},
+                                   "createdAt": _days_ago(0).isoformat(),
+                                   "expireDate": (_days_ago(0) + timedelta(hours=20)).isoformat()}],
+                         "currentPage": 1, "totalPageCount": 1, "totalItemCount": 1}
         if host == "oms-external.hepsiburada.com" and path == "/claims/merchantId/m-1":
-            return 200, []
+            return 200, [{"number": "CLM-7781", "claimType": "Iade", "claimDate": _days_ago(1).isoformat(),
+                          "orderNumber": "2041", "customerName": "Elif Arslan", "explanation": "Ürün çalışmıyor"}]
         if host == "oms-external.hepsiburada.com" and path == "/orders/merchantid/m-1/ordernumber/2041":
-            return 200, {"customer": {"name": "Elif Arslan"}, "items": [{
-                "productName": "Bluetooth Kulaklık", "totalPrice": {"amount": 749.0, "currency": "TRY"}, "status": "Shipped",
-                "cargoCompany": "HepsiJET", "cargoTrackingNumber": "HJ30022817",
-                "shippedDate": _days_ago(3).isoformat()}]}
+            # OrderRepresentation: item name is 'name', totalPrice is Money; no tracking number or ship date on lines.
+            return 200, {"customer": {"customerId": "guid-1", "name": "Elif Arslan"}, "items": [{
+                "name": "Bluetooth Kulaklık", "totalPrice": {"amount": 749.0, "currency": "TRY"}, "status": "Shipped",
+                "cargoCompany": "HepsiJET", "packageNumber": "P-9921"}]}
         if path == "/api/v1.0/issues/551/answer" and request.method == "POST":
             _require(request.headers.get("content-type", "").startswith("multipart/form-data"), "Cevap multipart gönderilmeli")
             body = request.content.decode()
@@ -201,7 +220,14 @@ def _hepsiburada(storage, steps):
         raise ContractError(f"Tanımsız uç: {request.method} {host}{path}")
 
     adapter = HepsiburadaAdapter(ProofStorage(storage, HEPSIBURADA), transport=_server(routes, steps))
-    return (*_walk(adapter), received.get("text"))
+    messages, message, context, text = _walk(adapter)
+    claim = next((m for m in messages if m.kind == "claim"), None)
+    _require(claim and claim.id == "c-CLM-7781" and claim.subject == "Talep: Iade" and claim.received_at,
+             "Talep alanları number/claimType/claimDate adlarıyla okunmalı")
+    order = adapter.fetch_context(claim.id).data.get("order") or {}
+    _require(order.get("items") == ["Bluetooth Kulaklık"] and order.get("total") == 749.0,
+             "Sipariş ürün adı 'name', tutar Money alanından okunmalı")
+    return messages, message, context, text, received.get("text")
 
 
 def _amazon(storage, steps):

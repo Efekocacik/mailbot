@@ -2,11 +2,14 @@
 
 Run: .venv/bin/python3 tests/test_channels.py
 """
+import base64
 import imaplib
+import json
 import os
 import smtplib
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
@@ -24,6 +27,7 @@ import httpx  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 import adapters as adapters_mod  # noqa: E402
+import marketplaces  # noqa: E402
 import app as app_mod  # noqa: E402
 import proof  # noqa: E402
 import rules  # noqa: E402
@@ -125,6 +129,62 @@ def marketplace_checks():
     proof.TRENDYOL = original
     print("OK  a wrong request fails the example run")
 
+    calls = []
+
+    def trendyol_orders(request):
+        calls.append(request)
+        package = {"orderNumber": "10984", "packageTotalPrice": 900.0, "packageGrossAmount": 1000.0, "lines": []}
+        return httpx.Response(200, json={"content": [package]})
+
+    ty_client = marketplaces.TrendyolClient(proof.TRENDYOL, transport=httpx.MockTransport(trendyol_orders))
+    assert ty_client.order("10984")["total"] == 900.0
+    assert ty_client.summarize({"packageGrossAmount": 1000.0})["total"] == 1000.0
+    assert ty_client.summarize({"totalPrice": 5.0})["total"] == 5.0
+    calls.clear()
+    assert ty_client.shop()["sales_30d"] == 900.0 * len(calls)
+    assert {c.url.path for c in calls} == {"/integration/order/sellers/1234/v2/orders"}
+    windows = [(int(c.url.params["startDate"]), int(c.url.params["endDate"])) for c in calls]
+    day = 86400000
+    assert len(windows) >= 2 and all(0 < end - start <= 14 * day for start, end in windows), windows
+    assert all(a[1] + 1 == b[0] for a, b in zip(windows, windows[1:])) and windows[-1][1] - windows[0][0] >= 30 * day - 1000
+    assert all(c.url.params["size"] == "200" for c in calls)
+    print("OK  Trendyol reads orders from v2, the amount from packageTotalPrice, and 30 days in two-week windows")
+
+    pages = []
+
+    def hepsiburada_routes(request):
+        if request.url.path == "/api/v1.0/issues":
+            page = int(request.url.params["page"])
+            pages.append(page)
+            return httpx.Response(200, json={"data": [{"issueNumber": 500 + page, "lastContent": "Soru"}],
+                                             "currentPage": page, "totalPageCount": 5})
+        if request.url.path == "/claims/merchantId/m-1":
+            return httpx.Response(200, json=[{"number": "CLM-1", "claimType": "Iade", "claimDate": "2026-12-01T10:00:00",
+                                              "orderNumber": "2041"}])
+        return httpx.Response(200, json={})
+
+    hb_adapter = adapters_mod.HepsiburadaAdapter(proof.ProofStorage(app_mod.storage, proof.HEPSIBURADA),
+                                                 transport=httpx.MockTransport(hepsiburada_routes))
+    hb_messages = {m.id: m for m in hb_adapter.live_messages()}
+    assert pages == [1, 2, 3] and {"501", "502", "503"} <= set(hb_messages)
+    claim = hb_messages["c-CLM-1"]
+    assert claim.subject == "Talep: Iade" and claim.received_at == "2026-12-01T10:00:00" and claim.kind == "claim"
+    summary = marketplaces.HepsiburadaClient.summarize({"items": [{"name": "Kulaklık", "totalPrice": 749.0}]}, "2041")
+    assert summary["items"] == ["Kulaklık"] and summary["total"] == 749.0 and summary["tracking_number"] == ""
+    assert summary["shipped_date"] == "" and summary["currency"] == "TRY"
+    print("OK  Hepsiburada claims use number/claimType/claimDate; questions read up to three pages; prices may be plain")
+
+    adapters_mod.local_draft, real_draft = (lambda settings, system, user, dummy: (dummy, "offline-dummy", True)), adapters_mod.local_draft
+    ck = app_mod.adapters["cankaya"]
+    english = adapters_mod.MessageContext("x4", "cankaya", "s@x", "Sam", "CENG 407", "Dear professor, could you share the slides? Thank you", "")
+    offline = ck.draft(english, ck.fetch_context("ck-1"), mode="auto")
+    assert offline["simulated"] and offline["language"] == "en" and offline["text"] == adapters_mod.DUMMY_ACADEMIC_EN
+    turkish = ck.draft(english, ck.fetch_context("ck-1"), mode="auto", language="tr")
+    assert turkish["text"] == adapters_mod.DUMMY_ACADEMIC
+    adapters_mod.local_draft = real_draft
+    assert adapters_mod.IMAP_HOSTS == ("mail.cankaya.edu.tr",)
+    print("OK  the offline webmail reply follows the reply language; only mail.cankaya.edu.tr is tried")
+
     assert client.post("/api/channels/trendyol/test").json()["ok"] is False
     sent = []
 
@@ -163,6 +223,95 @@ def marketplace_checks():
     token = client.post("/api/cankaya/compose/prepare", json=new).json()["token"]
     assert client.post("/api/cankaya/compose/send", json={**new, "token": token}).json()["status"] == "simulated"
     print("OK  the mail assistant sorts, summarises and writes new mail behind the same two clicks")
+
+
+def metrics_checks():
+    secret, password = "Sahte-Gizli-Anahtar-4821", "Sahte-Webmail-Sifresi-77"
+    app_mod.storage.update_settings({"openrouter_api_key": secret, "hepsiburada_password": secret, "dry_run": True})
+    before = client.get("/api/metrics?days=30").json()
+    assert before["benchmark"] is None and before["tests"] is None
+
+    adapters_mod.local_draft, real_draft = (lambda settings, system, user, dummy: (
+        '{"reply": "Merhaba, inceleyeceğim."}', "fake-model", False)), adapters_mod.local_draft
+    assert client.post(url("cankaya", "ck-6", "draft"), json={"mode": "auto"}).json()["source"] == "llm"
+    adapters_mod.local_draft = lambda settings, system, user, dummy: time.sleep(0.02) or (dummy, "offline-dummy", True)
+    assert client.post(url("cankaya", "ck-6", "draft"), json={"mode": "auto"}).json()["simulated"]
+    adapters_mod.local_draft = real_draft
+    assert client.post(url("cankaya", "ck-3", "draft"), json={"mode": "auto"}).json()["source"] == "guard"
+    assert client.post(url("cankaya", "ck-1", "draft"), json={"mode": "template", "template_id": "OFFICE_HOURS"}).json()["text"]
+    assert client.post(url("ebay", "eb-3", "draft"), json={}).json()["source"] == "blocked"
+    translated = client.post(url("ebay", "eb-1", "translate"), json={"target": "tr"}).json()
+    assert not translated["skipped"]
+    fresh = 0 if translated.get("cached") else 1  # a repeat (cached) translation is not counted again
+    assert client.post(url("cankaya", "ck-2", "dry-run"), json={"text": "Metin"}).json()["status"] == "dry_run"
+    assert two_clicks("cankaya", "ck-2", "Metin")["status"] == "dry_run"
+
+    client.post("/api/cankaya/connect", json={"email": "hoca@cankaya.edu.tr", "password": password})
+    seen = len(client.get("/api/channels/cankaya/messages").json()["messages"])
+    once = client.get("/api/metrics?days=30").json()["totals"]["messages_seen"]
+    for _ in range(3):  # refreshing the same inbox adds no "seen" messages
+        client.get("/api/channels/cankaya/messages")
+    assert client.get("/api/metrics?days=30").json()["totals"]["messages_seen"] == once
+    assert client.post("/api/channels/cankaya/test").json()["ok"]
+    assert not client.post("/api/channels/hepsiburada/test").json()["ok"]
+    app_mod.storage.update_settings({"dry_run": False})
+    new = {"to": "ali@cankaya.edu.tr", "subject": "Duyuru", "text": "Ders iptal."}
+    token = client.post("/api/cankaya/compose/prepare", json=new).json()["token"]
+    assert client.post("/api/cankaya/compose/send", json={**new, "token": token}).json()["status"] == "sent"
+    client.post("/api/cankaya/disconnect")
+    app_mod.metrics.record("check", channel="hepsiburada", ok=False, detail=f"401 anahtar={secret}")
+
+    after = client.get("/api/metrics?days=30").json()
+    delta = {k: after["totals"][k] - before["totals"][k] for k in after["totals"]}
+    assert delta["drafts"] == 4 and delta["drafts_model"] == 1 and delta["drafts_fallback"] == 1, delta
+    assert delta["drafts_decision_locked"] == 1 and delta["drafts_template"] == 1 and delta["blocked_injection"] == 1, delta
+    assert delta["translations"] == fresh and delta["dry_runs"] == 2 and delta["sent"] == 1 and delta["send_failed"] == 0, delta
+    assert seen == 1 and delta["messages_seen"] <= seen and delta["errors"] == 2, delta
+    latency = after["latency_ms"]
+    assert latency["count"] - before["latency_ms"]["count"] == 2 and latency["max"] >= 20 and latency["p50"] is not None
+    assert after["rates"]["send_success_rate"] == 1.0 and 0 < after["rates"]["model_success_rate"] < 1
+    assert after["rates"]["language_match_rate"] is not None
+    models = {m["model"]: m for m in after["models"]}
+    assert models["offline-dummy"]["avg_ms"] >= 20 and "fake-model" in models
+    rows = {c["key"]: c for c in after["channels"]}
+    assert set(rows) >= {"ebay", "trendyol", "hepsiburada", "amazon", "cankaya"} and not rows["trendyol"]["live"]
+    assert rows["cankaya"]["last_check"]["ok"] and rows["cankaya"]["sent"] >= 1
+    assert rows["hepsiburada"]["last_check"]["ok"] is False and secret not in rows["hepsiburada"]["last_check"]["detail"]
+    assert len(after["daily"]) == 30 and after["daily"][-1]["drafts"] >= 4 and after["window_days"] == 30
+    assert client.get("/api/metrics?days=0").json()["window_days"] == 1
+    assert client.get("/api/metrics?days=9999").json()["window_days"] == 365
+    with open(os.path.join(tmp, "events.jsonl"), encoding="utf-8") as f:
+        log = f.read()
+    assert secret not in log and password not in log and "Ders iptal" not in log
+    print("OK  /api/metrics counts real drafts, sends, tests and latency; no secret or message text is logged")
+
+    with open(os.path.join(tmp, "benchmark.json"), "w", encoding="utf-8") as f:
+        f.write("{bozuk")
+    with open(os.path.join(tmp, "test_report.json"), "w", encoding="utf-8") as f:
+        json.dump({"passed": 3}, f)
+    report = client.get("/api/metrics").json()
+    assert report["benchmark"] is None and report["tests"] == {"passed": 3}
+    os.remove(os.path.join(tmp, "benchmark.json"))
+    os.remove(os.path.join(tmp, "test_report.json"))
+    app_mod.storage.update_settings({"openrouter_api_key": "", "hepsiburada_password": ""})
+    if os.environ.get("PRINT_METRICS"):
+        print(json.dumps(after, ensure_ascii=False, indent=2))
+    print("OK  benchmark and test reports are read when present and ignored when broken")
+
+    key, secret = "Sahte-TY-Anahtar-31", "Sahte-TY-Gizli-58"
+    app_mod.storage.update_settings({"trendyol_api_key": key, "trendyol_api_secret": secret})
+    basic = base64.b64encode(f"{key}:{secret}".encode()).decode()
+    app_mod.metrics.record("check", channel="trendyol", ok=False, detail=f"401 {key} {secret} Basic {basic} {secret[:9]}")
+    assert app_mod.metrics.short_detail(f"Trendyol sorular (HTTP 401): {key}") == "Trendyol sorular (HTTP 401)"
+    with open(os.path.join(tmp, "events.jsonl"), "a", encoding="utf-8") as f:
+        f.write('{"ts": "2026-01-01T00:00:00", "type": "fetch", "count": "x"}\n{"ts": "2026-01-01T00:00:00"}\n'
+                '{"ts": "2026-01-01T00:00:00", "type": "draft", "channel": ["x"], "ms": "y"}\n[1]\n')
+    assert client.get("/api/metrics?days=365").status_code == 200
+    with open(os.path.join(tmp, "events.jsonl"), encoding="utf-8") as f:
+        log = f.read()
+    assert key not in log and secret not in log and basic not in log
+    app_mod.storage.update_settings({"trendyol_api_key": "", "trendyol_api_secret": ""})
+    print("OK  API ids and Basic-auth forms are masked; a malformed event line does not break /api/metrics")
 
 
 def main():
@@ -317,6 +466,7 @@ def main():
     assert client.post("/api/settings", json={}, headers={"origin": "https://evil.example"}).json()["ok"] is False
     print("OK  requests from another site are refused")
     marketplace_checks()
+    metrics_checks()
     print("ALL CHANNEL TESTS PASSED")
 
 

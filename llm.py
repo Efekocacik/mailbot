@@ -253,10 +253,13 @@ def parse_json(text):
     return data if isinstance(data, dict) else None
 
 
+PARSE_FAILED = "Model cevabı ayrıştırılamadı"
+
+
 def _parse_decision(text):
     data = parse_json(text)
     if data is None:
-        return {"should_reply": False, "reason": "Model cevabı ayrıştırılamadı", "reply": ""}
+        return {"should_reply": False, "reason": PARSE_FAILED, "reply": ""}
     return {
         "should_reply": bool(data.get("should_reply")),
         "reason": str(data.get("reason", "")),

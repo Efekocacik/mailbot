@@ -69,7 +69,7 @@ Gelen Kutusu'ndaki taslaklar, seçili bulut sağlayıcısından bağımsız olar
 ## Çankaya Webmail
 
 Bağlantı **Ayarlar** sekmesindedir. E-posta ve şifreyi orada ya da `.env` dosyasına (`.env.example`) yazın. Arayüzde girilen şifre yalnızca
-çalışan oturumun belleğinde durur, diske yazılmaz. Sunucu `mail.cankaya.edu.tr` (yedek `webmail.cankaya.edu.tr`), IMAP 993, SMTP 587.
+çalışan oturumun belleğinde durur, diske yazılmaz. Sunucu `mail.cankaya.edu.tr` (`webmail.cankaya.edu.tr` yalnızca web arayüzüdür, IMAP vermez), IMAP 993, SMTP 587.
 Reddedilen girişte diğer sunucu denenmez, hesap kilitlenmesin diye.
 
 - Gelen kutusu salt okunur açılır, e-postalar okundu olarak işaretlenmez; bülten ve otomatik iletiler atlanır.

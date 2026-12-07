@@ -1,6 +1,6 @@
 """HTTP clients for the Trendyol, Hepsiburada and Amazon seller APIs.
 
-Endpoints follow the sellers' official docs (checked November 2026): developers.trendyol.com,
+Endpoints follow the sellers' official docs (checked December 2026): developers.trendyol.com,
 developers.hepsiburada.com and the Amazon SP-API models. Each client takes an optional httpx transport,
 which is how proof.py and the tests run this same code against a fake server.
 """
@@ -23,6 +23,8 @@ AMAZON_TOKEN_URL = "https://api.amazon.com/auth/o2/token"
 AMAZON_ORDERS = "/orders/2026-01-01/orders"
 TRENDYOL_MIN_ANSWER, MAX_ANSWER = 10, 2000
 SHOP_WINDOW_DAYS = 30
+TRENDYOL_WINDOW_DAYS = 14  # Trendyol accepts at most two weeks between startDate and endDate
+HEPSIBURADA_QUESTION_PAGES = 3
 
 
 class MarketplaceError(RuntimeError):
@@ -69,6 +71,11 @@ def parse_date(value):
         return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
     except (ValueError, OSError):
         return None
+
+
+def _money(value):
+    """Amount from a plain number or a Money object {amount, currency}."""
+    return value.get("amount") if isinstance(value, dict) else value
 
 
 def _shipped(value):
@@ -119,22 +126,35 @@ class TrendyolClient(ApiClient):
         return data.get("content") or []
 
     def order(self, order_number):
-        data = self._api("GET", f"/order/sellers/{self.seller}/orders", "Trendyol siparişi okunamadı",
+        # v1 /orders was shut down on 15 October 2026; v2 is the only order list now.
+        data = self._api("GET", f"/order/sellers/{self.seller}/v2/orders", "Trendyol siparişi okunamadı",
                          params={"orderNumber": order_number, "size": 1})
         rows = data.get("content") or []
         return self.summarize(rows[0]) if rows else None
 
     def shop(self):
-        start = datetime.now(timezone.utc) - timedelta(days=SHOP_WINDOW_DAYS)
-        data = self._api("GET", f"/order/sellers/{self.seller}/orders", "Trendyol satışları okunamadı", params={
-            "startDate": int(start.timestamp() * 1000), "size": 200, "page": 0})
-        return shop_from(float(o.get("totalPrice") or 0) for o in data.get("content") or [])
+        """The last 30 days in windows of at most two weeks, since Trendyol rejects a longer range.
+        Windows are half-open (endDate is one ms before the next startDate) so no package is counted twice."""
+        now = datetime.now(timezone.utc)
+        start, totals = now - timedelta(days=SHOP_WINDOW_DAYS), []
+        while start < now:
+            end = min(start + timedelta(days=TRENDYOL_WINDOW_DAYS), now)
+            data = self._api("GET", f"/order/sellers/{self.seller}/v2/orders", "Trendyol satışları okunamadı", params={
+                "startDate": int(start.timestamp() * 1000), "endDate": int(end.timestamp() * 1000) - 1, "size": 200, "page": 0})
+            totals += [float(self.amount(o) or 0) for o in data.get("content") or []]
+            start = end
+        return shop_from(totals)
 
     @staticmethod
-    def summarize(raw):
+    def amount(raw):
+        """v2 packages carry packageTotalPrice (after discounts); the others are kept as fallbacks."""
+        return next((raw[key] for key in ("packageTotalPrice", "packageGrossAmount", "totalPrice") if raw.get(key) is not None), None)
+
+    @classmethod
+    def summarize(cls, raw):
         name = f"{raw.get('customerFirstName') or ''} {raw.get('customerLastName') or ''}".strip()
         return _order(raw.get("orderNumber"), name, name, [line.get("productName", "") for line in raw.get("lines") or []],
-                      raw.get("totalPrice"), raw.get("currencyCode") or "TRY", raw.get("status", ""),
+                      cls.amount(raw), raw.get("currencyCode") or "TRY", raw.get("status", ""),
                       raw.get("cargoTrackingNumber") or "", raw.get("cargoProviderName") or "", raw.get("originShipmentDate"))
 
 
@@ -151,8 +171,16 @@ class HepsiburadaClient(ApiClient):
         return self._call(method, self.hosts[host] + path, context, auth=auth, headers=headers, **kwargs)
 
     def questions(self):
-        return _rows(self._api("GET", "questions", "/api/v1.0/issues", "Hepsiburada soruları okunamadı", params={
-            "status": 1, "page": 1, "size": 50, "sortBy": 0, "desc": "true"}))
+        """The list comes in a {data: [...], totalPageCount, ...} envelope; reads up to three pages."""
+        rows = []
+        for page in range(1, HEPSIBURADA_QUESTION_PAGES + 1):
+            data = self._api("GET", "questions", "/api/v1.0/issues", "Hepsiburada soruları okunamadı", params={
+                "status": 1, "page": page, "size": 50, "sortBy": 0, "desc": "true"})
+            rows += _rows(data)
+            more = isinstance(data, dict) and (page < int(data.get("totalPageCount") or 0) or bool(data.get("nextPage")))
+            if not more:
+                break
+        return rows
 
     def answer(self, number, text):
         # The endpoint is multipart/form-data; (None, text) sends a plain field with no file.
@@ -171,14 +199,16 @@ class HepsiburadaClient(ApiClient):
 
     @staticmethod
     def summarize(raw, order_number):
-        # The response schema is not published on the portal, so these names need a check against a real order.
+        # OrderRepresentation: items[].name and totalPrice as Money; tracking and ship date live on the package
+        # endpoints, so they are usually empty here.
         items = raw.get("items") or []
         first = items[0] if items else {}
-        price = raw.get("totalPrice") or first.get("totalPrice") or {}
+        price = raw.get("totalPrice") or first.get("totalPrice")
         customer = raw.get("customer") or {}
         name = customer.get("name") or raw.get("customerName") or ""
-        return _order(order_number, name, name, [i.get("productName") or i.get("name") or "" for i in items],
-                      price.get("amount"), price.get("currency") or "TRY", raw.get("status") or first.get("status") or "",
+        currency = (price.get("currency") if isinstance(price, dict) else None) or raw.get("currency") or "TRY"
+        return _order(order_number, name, name, [i.get("name") or i.get("productName") or "" for i in items],
+                      _money(price), currency, raw.get("status") or first.get("status") or "",
                       first.get("cargoTrackingNumber") or first.get("trackingNumber") or "",
                       first.get("cargoCompany") or "", first.get("shippedDate") or raw.get("shippedDate"))
 
