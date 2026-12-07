@@ -1,10 +1,34 @@
 # Mail Bot
 
-**eBay alıcı mesajlarını** veya **e-posta kutunuzu** düzenli aralıklarla kontrol eden, her
-mesajı içeriğine göre değerlendirip yapay zeka ile (Claude, Gemini, Groq, OpenRouter veya
-Ollama) uygun bir cevap yazan ve gönderen basit bir web arayüzlü bot. eBay'de hazır mesaj
-şablonları kullanabilir, siparişin kargo bilgisini cevaba ekleyebilir ve kurallara bağlı
-iade yapabilir.
+Yerel yapay zeka (Ollama + `qwen3.5:4b`) ile çalışan cevap asistanı. Temel ilke: *model önerir, kod karar verir.*
+
+- **Satıcı kanalları (eBay UK, Trendyol, Hepsiburada, Amazon):** aynı akış. API bilgilerini girersiniz; mesajlar okunur, sipariş
+  eşleşir, kurallar çalışır, cevap yazılır, ister onayla ister botla gönderilir.
+- **Çankaya Webmail:** satıcı botu değil, e-posta asistanı. Gelen kutusunu sıralar, özetler, taslak ve yeni e-posta yazar.
+  Kendiliğinden hiçbir şey göndermez.
+
+Her kanal kendi ayarlarını ve kayıtlarını gösterir. API bilgileri girilene kadar kanal "API bekliyor" durumundadır: örnek kayıtlar
+görünür, bunlara gerçek mesaj gönderilemez.
+
+| Kanal | Okunan | Cevap | Sipariş bilgisi |
+|---|---|---|---|
+| eBay UK | Message API | Message API | Fulfillment API |
+| Trendyol | Soru-Cevap, iade talepleri | Soru-Cevap API | Sipariş API |
+| Hepsiburada | Satıcıya Sor, talepler | Satıcıya Sor API (`expireDate` izlenir) | OMS API |
+| Amazon | **Satıcı e-postası (IMAP)** | **Amazon relay (SMTP)** | SP-API Orders v2026-01-01 |
+| Çankaya Webmail | IMAP (salt okunur) | SMTP | yok, `syllabus` kullanılır |
+
+Amazon SP-API alıcı mesajlarını okuyamaz, bu yüzden Amazon mesajları e-postadan gelir. Trendyol ve Hepsiburada iade talepleri
+kurallardan geçirilir ama kabul veya ret satıcı panelinden yapılır: para hareketi yalnızca eBay İadeler sekmesinde vardır.
+
+## Çalıştığını gösterme
+
+Her kanalın **Ayarlar** sayfasının altında iki düğme vardır:
+
+- **Bağlantıyı test et:** kayıtlı bilgilerle gerçek servise bağlanır.
+- **Örnek akışı çalıştır:** anahtar gerektirmez. `proof.py`, kanalın gerçek kodunu resmî belgelerdeki istek ve cevap biçimlerine göre
+  yazılmış sahte bir sunucuya karşı baştan sona çalıştırır; yol veya başlık yanlışsa akış başarısız olur. Her istek **Kayıtlar**
+  sekmesinde "Örnek akış" olarak görünür. Bu, kodun doğru isteği yaptığını gösterir; gerçek hesabın çalıştığını yalnızca ilk düğme gösterir.
 
 ## Kurulum
 
@@ -16,7 +40,47 @@ pip install -r requirements.txt
 python3 app.py
 ```
 
-Tarayıcıda [http://localhost:5050](http://localhost:5050) adresini açın.
+Tarayıcıda [http://localhost:5050](http://localhost:5050) adresini açın. Sunucu FastAPI'dir ve yalnızca bu bilgisayardan
+erişilebilir (`127.0.0.1`).
+
+## Mimari
+
+- `app.py`: FastAPI sunucusu ve kanal uçları.
+- `adapters.py`: `BaseChannelAdapter`, satıcı kanallarının ortak `CommerceAdapter` sınıfı, `Mailbox` ve Webmail asistanı.
+- `marketplaces.py`: Trendyol, Hepsiburada ve Amazon API istemcileri.
+- `ebay.py`: eBay API'leri, iade kuralları, kanıt kontrolü, otomatik bot akışı.
+- `proof.py`: kanalların sahte sunucuya karşı örnek akışı.
+- `rules.py`: prompt injection filtresi ve `AcademicRuleEngine`; hepsi deterministik regex.
+- `llm.py`: sağlayıcılar ve yerel taslak zinciri (`qwen3.5:4b` → `llama3.2:3b` → etiketli hazır yedek metin).
+- `templates/index.html`: tek dosya arayüz (Tailwind, `public/static/tailwind.js` projeyle gelir, internetsiz çalışır).
+- `syllabus.json`: örnek ders bilgileri. Ayarlar'da düzenlenen izlence `data/syllabus.json` dosyasına yazılır, repodaki örnek değişmez.
+
+Gelen Kutusu'ndaki taslaklar, seçili bulut sağlayıcısından bağımsız olarak yalnızca yerel modelle üretilir.
+
+## Gönderim güvenliği
+
+- **Deneme modu varsayılan olarak açıktır**; açıkken hiçbir şey gönderilmez.
+- Gelen Kutusu'ndan her gönderim **iki tıklama** ister. İlk tıklama yalnızca o metne bağlı, tek kullanımlık bir onay
+  üretir. Onayın süresi yoktur; metin değişirse, onay kullanılırsa ya da aynı mesaj için yenisi istenirse geçersiz olur. Aynı mesaja iki kez cevap verilemez.
+- **Prompt injection** bulunan mesaj modele verilmez, şablon da doldurulmaz. Cevabı ancak kendiniz yazabilirsiniz; eBay
+  botunda bu mesajlardan gelen iade önerisi yok sayılır.
+- Başka bir siteden gelen POST istekleri reddedilir.
+
+## Çankaya Webmail
+
+Bağlantı **Ayarlar** sekmesindedir. E-posta ve şifreyi orada ya da `.env` dosyasına (`.env.example`) yazın. Arayüzde girilen şifre yalnızca
+çalışan oturumun belleğinde durur, diske yazılmaz. Sunucu `mail.cankaya.edu.tr` (`webmail.cankaya.edu.tr` yalnızca web arayüzüdür, IMAP vermez), IMAP 993, SMTP 587.
+Reddedilen girişte diğer sunucu denenmez, hesap kilitlenmesin diye.
+
+- Gelen kutusu salt okunur açılır, e-postalar okundu olarak işaretlenmez; bülten ve otomatik iletiler atlanır.
+- **Sıralama ve arama:** e-postalar "Kararınız gerekli", "Ders" ve "Diğer" olarak ayrılır, metin içinde aranır.
+- **Özetle:** yerel model e-postayı iki cümleye indirir.
+- **Hoca Şablon Seçimi:** `OFFICE_HOURS`, `EXAM_INSPECTION`, `SYLLABUS_POLICY`, `MEDICAL_EXCUSE`, `PROJECT_RULES`.
+- **Otonom Yerel LLM Kararı:** model e-postayı ve izlenceyi okuyup seçtiğiniz üslup ve dilde taslak yazar.
+- **Yeni E-posta:** ne yazmak istediğinizi anlatırsınız, asistan yazar, iki tıklamayla gönderilir.
+- **`GRADE_APPEAL`, `DEADLINE_EXTENSION`, `ATTENDANCE_WAIVER`:** bu talepler hoca onayına kilitlenir ve modele bırakılmaz. Testte model
+  açık talimata rağmen ek süre talebini kendi reddettiği için taslak olarak sabit bir alındı metni hazırlanır.
+- Cevaplar `In-Reply-To` ve `References` başlıklarıyla aynı konuşmaya gider.
 
 ## Yerel yapay zeka (Ollama) — varsayılan
 
@@ -44,7 +108,7 @@ Modelleri harici diske koymak için `ollama serve` komutunu
 
 ## Vercel demosu
 
-Repo Vercel'e olduğu gibi bağlanabilir (Flask, `app.py` içindeki `app`). Vercel'de uygulama
+Repo Vercel'e olduğu gibi bağlanabilir (FastAPI, `app.py` içindeki `app`). Vercel'de uygulama
 otomatik olarak **demo modunda** açılır (`VERCEL` ortam değişkeni; yerelde `MAILBOT_DEMO=1`):
 arayüz, yerel modelle aldığımız gerçek test sonuçları ve bir örnek iade onayı görünür; ayar
 kaydetme, botu başlatma, mesaj gönderme ve iade kapalıdır, böylece ziyaretçiler anahtar
@@ -55,10 +119,12 @@ duyar, bu yüzden satıcının bilgisayarında çalıştırılır.
 
 ```bash
 .venv/bin/python3 tests/test_ebay_flow.py
+.venv/bin/python3 tests/test_channels.py
 ```
 
 Sahte bir eBay API'si ve sahte bir model ile tüm eBay akışını (şablon, sipariş eşleştirme, iade
 kuralları, onay, deneme modu, tekrar cevap vermeme) ağ bağlantısı ve anahtar olmadan test eder.
+`test_channels.py` kanalları, kural motorlarını, iki tıklamalı gönderimi ve sahte IMAP/SMTP ile Webmail akışını test eder.
 
 ## eBay entegrasyonu
 

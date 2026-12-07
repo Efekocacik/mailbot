@@ -4,83 +4,598 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Mail Bot</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script>
+    // Theme before first paint: saved choice, otherwise the system setting.
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem("mailbot-theme"); } catch (e) {}
+      if (t !== "light" && t !== "dark") t = window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
+  <!-- Tailwind is served from this project, so the dashboard also works with no internet. -->
+  <script src="/static/tailwind.js"></script>
+  <style>
+    :root {
+      color-scheme: light;
+      --bg: #ececee; --surface: #ffffff; --surface-2: #f7f7f8; --surface-3: #efeff1; --hover: #f2f2f4;
+      --border: #e3e3e7; --border-strong: #d0d0d6; --text: #18181b; --muted: #6b6b74; --faint: #9a9aa3;
+      --accent: #d97706; --accent-soft: #fdf1dc; --accent-ink: #ffffff; --accent-text: #9a5300;
+      --ok: #15803d; --ok-soft: #e3f5e8; --warn: #a16207; --warn-soft: #fdf3d6; --err: #c42727; --err-soft: #fde6e6;
+      --info: #3b4fc4; --info-soft: #e6e9fb;
+      --series-1: #257de0; --series-2: #f47230;
+      --shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.04);
+      --av-l: 86%; --av-s: 55%; --av-text: #2b2b2b;
+    }
+    :root[data-theme="dark"] {
+      color-scheme: dark;
+      --bg: #0c0c0c; --surface: #141414; --surface-2: #1c1c1c; --surface-3: #232323; --hover: #1f1f1f;
+      --border: #262626; --border-strong: #333333; --text: #ededed; --muted: #9c9c9c; --faint: #6e6e6e;
+      --accent: #f5a524; --accent-soft: #3a2a0c; --accent-ink: #1a1204; --accent-text: #f7b955;
+      --ok: #3ccf62; --ok-soft: #10301b; --warn: #f2b84b; --warn-soft: #33270c; --err: #f26b6b; --err-soft: #3a1515;
+      --info: #9aa8ff; --info-soft: #1c2140;
+      --series-1: #338ced; --series-2: #e76624;
+      --shadow: none;
+      --av-l: 30%; --av-s: 40%; --av-text: #f1f1f1;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; }
+    body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+    [hidden] { display: none !important; }
+    a { color: var(--accent-text); }
+    code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--surface-3); padding: 1px 5px; border-radius: 5px; }
+    .placeholders code { display: inline-block; margin: 2px; }
+    button { font: inherit; color: inherit; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+    /* ---------- layout ---------- */
+    .app { height: 100vh; display: grid; grid-template-columns: 264px minmax(300px, 380px) 1fr; grid-template-rows: auto 1fr; gap: 8px; padding: 8px; }
+    #bannerSlot { grid-column: 1 / -1; }
+    #bannerSlot:empty { display: none; }
+    .pane { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; min-height: 0; overflow: hidden; display: flex; flex-direction: column; box-shadow: var(--shadow); }
+    .sidebar, .listpane, .mainpane { grid-row: 2; }
+    .sidebar { grid-column: 1; }
+    .listpane { grid-column: 2; }
+    .mainpane { grid-column: 3; }
+    .app:not([data-view="inbox"]) .listpane { display: none; }
+    .app:not([data-view="inbox"]) .mainpane { grid-column: 2 / 4; }
+    .scroll { overflow-y: auto; min-height: 0; flex: 1; }
+    .view { display: none; }
+    .view.active { display: block; }
+    .mobile-only { display: none !important; }
+
+    @media (max-width: 900px) {
+      .app { grid-template-columns: 1fr; padding: 0; gap: 0; }
+      .pane { border-radius: 0; border-left: 0; border-right: 0; }
+      .sidebar, .listpane, .mainpane, .app:not([data-view="inbox"]) .mainpane { grid-column: 1; grid-row: 2; }
+      .app[data-pane="nav"] .listpane, .app[data-pane="nav"] .mainpane { display: none; }
+      .app:not([data-pane="nav"]) .sidebar { display: none; }
+      .app[data-view="inbox"][data-pane="list"] .mainpane { display: none; }
+      .app[data-view="inbox"][data-pane="detail"] .listpane { display: none; }
+      .mobile-only { display: inline-flex !important; }
+    }
+
+    /* ---------- sidebar ---------- */
+    .brand { display: flex; align-items: center; gap: 10px; padding: 16px 16px 12px; }
+    .brand-mark { width: 32px; height: 32px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); display: grid; place-items: center; flex: none; }
+    .brand-name { font-weight: 700; font-size: 15px; letter-spacing: -.01em; }
+    .brand-sub { font-size: 11px; color: var(--muted); }
+    .icon-btn { border: 1px solid var(--border); background: var(--surface-2); width: 32px; height: 32px; border-radius: 9px; display: inline-grid; place-items: center; cursor: pointer; color: var(--muted); flex: none; }
+    .icon-btn:hover { color: var(--text); background: var(--hover); }
+    .account { margin: 0 12px 12px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); }
+    .account-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--muted); min-width: 0; }
+    .account-row span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+    .dot.on, .dot.live { background: var(--ok); }
+    .dot.error { background: var(--err); }
+    .dot.waiting { background: var(--faint); }
+    .dot.mock { background: var(--accent); }
+    .compose-main { margin: 0 12px 14px; width: calc(100% - 24px); justify-content: center; }
+    .nav-group { padding: 4px 8px 10px; }
+    .nav-title { font-size: 11px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: .06em; padding: 6px 10px; }
+    .nav-btn { width: 100%; display: flex; align-items: center; gap: 10px; padding: 7px 10px; border: 0; background: transparent; border-radius: 9px; cursor: pointer; text-align: left; color: var(--muted); font-size: 13.5px; }
+    .nav-btn:hover { background: var(--hover); color: var(--text); }
+    .nav-btn.active { background: var(--surface-3); color: var(--text); font-weight: 600; }
+    .nav-btn .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .nav-btn svg { flex: none; }
+    .ch-tile { width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; font-size: 11px; font-weight: 700; color: #fff; flex: none; }
+    .ch-mode { display: block; font-size: 11px; color: var(--faint); font-weight: 400; }
+    .count { display: inline-block; min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--surface-3); color: var(--muted); font-size: 11px; line-height: 18px; text-align: center; font-weight: 600; }
+    .nav-btn.active .count { background: var(--accent-soft); color: var(--accent-text); }
+    .count.alert { background: var(--err); color: #fff; }
+    .side-foot { border-top: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+    .side-foot .btn { width: 100%; justify-content: center; }
+    .dry-pill { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); }
+    .dry-on { color: var(--warn); font-weight: 600; }
+
+    /* ---------- controls ---------- */
+    .btn { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border-strong); background: var(--surface); color: var(--text); padding: 8px 14px; border-radius: 9px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .btn:hover { background: var(--hover); }
+    .btn:disabled { opacity: .55; cursor: not-allowed; }
+    .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+    .btn.primary:hover { filter: brightness(1.06); }
+    .btn.armed { background: var(--err); border-color: var(--err); color: #fff; }
+    .btn.stop { background: var(--err); border-color: var(--err); color: #fff; }
+    .btn.small { padding: 5px 10px; font-size: 12.5px; }
+    .btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
+    .btn.ghost:hover { color: var(--text); background: var(--hover); }
+    .btn.danger { color: var(--err); }
+    input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="search"], select, textarea {
+      font: inherit; font-size: 13.5px; width: 100%; padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); color: var(--text);
+    }
+    textarea { resize: vertical; line-height: 1.5; }
+    input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+    .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important; font-size: 12.5px !important; }
+    .row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
+    .row label { flex: 1; display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; color: var(--muted); min-width: 190px; }
+    .row label.full { flex-basis: 100%; }
+    .switch-label { flex-direction: row !important; align-items: center; justify-content: space-between; gap: 10px; }
+    .row label.switch, label.switch { position: relative; display: inline-block; flex: 0 0 38px; min-width: 0; width: 38px; height: 22px; }
+    .switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+    .slider { position: absolute; inset: 0; cursor: pointer; background: var(--border-strong); border-radius: 22px; transition: .15s; }
+    .slider:before { content: ""; position: absolute; height: 16px; width: 16px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .15s; }
+    .switch input:checked + .slider { background: var(--accent); }
+    .switch input:checked + .slider:before { transform: translateX(16px); }
+    .switch input:focus-visible + .slider { outline: 2px solid var(--accent); outline-offset: 2px; }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+    .actions.tight { margin: 8px 0 4px; }
+    .msg { font-size: 12.5px; color: var(--muted); }
+    .msg.ok { color: var(--ok); }
+    .msg.err { color: var(--err); }
+    .hint { font-size: 12.5px; color: var(--muted); line-height: 1.6; margin: 4px 0 8px; }
+    details.hint summary { cursor: pointer; color: var(--accent-text); font-weight: 600; }
+    .help-list { padding-left: 20px; line-height: 1.9; font-size: 13px; list-style: decimal; margin: 0 0 6px; }
+    .segmented { display: flex; gap: 2px; background: var(--surface-3); padding: 3px; border-radius: 10px; }
+    .segmented button { flex: 1; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; font-size: 12.5px; font-weight: 600; color: var(--muted); cursor: pointer; white-space: nowrap; }
+    .segmented button.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+
+    /* ---------- cards / badges ---------- */
+    .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin-bottom: 12px; }
+    .card h2, .section-title { margin: 0 0 10px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+    .card h2.mt-4, .section-title.mt { margin-top: 16px; }
+    .logs-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+    .logs-header h2 { margin: 0; }
+    .logs-list { display: flex; flex-direction: column; gap: 8px; }
+    .log-item { border: 1px solid var(--border); border-radius: 10px; padding: 11px 13px; background: var(--surface); }
+    .log-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }
+    .log-from { font-weight: 600; font-size: 13.5px; }
+    .log-time { font-size: 11.5px; color: var(--faint); }
+    .log-subject { font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+    .log-reply { background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; padding: 10px 12px; font-size: 13.5px; white-space: pre-wrap; margin-top: 6px; overflow-wrap: anywhere; }
+    .log-reason { font-size: 12px; color: var(--muted); margin-top: 4px; }
+    .log-reason.warn { color: var(--warn); }
+    .log-quote { font-size: 13px; font-style: italic; margin: 4px 0; color: var(--muted); }
+    .empty { color: var(--muted); font-size: 13px; text-align: center; padding: 20px; }
+    .badge { display: inline-block; font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; text-transform: uppercase; letter-spacing: .03em; white-space: nowrap; background: var(--surface-3); color: var(--muted); }
+    .badge.sent, .badge.live { background: var(--ok-soft); color: var(--ok); }
+    .badge.skipped { background: var(--surface-3); color: var(--muted); }
+    .badge.dry_run, .badge.simulated, .badge.warn { background: var(--warn-soft); color: var(--warn); }
+    .badge.sample { background: var(--info-soft); color: var(--info); }
+    .badge.error { background: var(--err-soft); color: var(--err); }
+    .badge.accent { background: var(--accent-soft); color: var(--accent-text); }
+    .demo-banner, .notice { background: var(--warn-soft); color: var(--text); border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; line-height: 1.5; }
+    .notice { margin: 0 12px 8px; display: flex; gap: 8px; align-items: flex-start; justify-content: space-between; }
+    .template-item { border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px 2px; margin-bottom: 12px; }
+    .rule-box { border: 1px solid var(--border); border-radius: 9px; padding: 8px 10px; font-size: 12px; }
+    .rule-box.pass { border-color: transparent; background: var(--ok-soft); color: var(--text); }
+    .rule-box.pass strong { color: var(--ok); }
+    .rule-box.skip { background: var(--surface-2); color: var(--muted); }
+    .rule-box.fail { border-color: var(--err); background: var(--err-soft); color: var(--text); }
+    .rule-box.fail strong { color: var(--err); }
+    .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+    table.tbl { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .tbl th { text-align: left; font-size: 11.5px; font-weight: 600; color: var(--muted); padding: 6px 10px 6px 0; border-bottom: 1px solid var(--border); }
+    .tbl td { padding: 8px 10px 8px 0; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .tbl td.num, .tbl th.num { text-align: right; font-variant-numeric: tabular-nums; }
+    .tbl tr[data-address] { cursor: pointer; }
+    .tbl tr[data-address]:hover td { background: var(--hover); }
+    .muted { color: var(--muted); }
+
+    /* ---------- list pane ---------- */
+    .pane-head { display: flex; align-items: center; gap: 8px; padding: 14px 14px 10px; }
+    .pane-head h1 { margin: 0; font-size: 16px; font-weight: 700; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .search { position: relative; margin: 0 12px 10px; }
+    .search svg { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--faint); pointer-events: none; }
+    .search input { padding-left: 32px; padding-right: 30px; }
+    .search kbd { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); font-size: 11px; color: var(--faint); border: 1px solid var(--border); border-radius: 5px; padding: 0 5px; }
+    .chips { display: flex; gap: 6px; padding: 0 12px 10px; overflow-x: auto; scrollbar-width: none; }
+    .chips::-webkit-scrollbar { display: none; }
+    .chip { flex: none; border: 1px solid var(--border); background: var(--surface-2); color: var(--muted); border-radius: 999px; padding: 4px 11px; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; }
+    .chip:hover { color: var(--text); }
+    .chip.active { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+    .chip .n { opacity: .7; font-weight: 500; margin-left: 3px; }
+    .list-tools { display: flex; align-items: center; gap: 6px; padding: 0 12px 8px; font-size: 12px; color: var(--muted); }
+    .msg-list { border-top: 1px solid var(--border); }
+    .inbox-item { position: relative; display: grid; grid-template-columns: 36px 1fr; gap: 10px; width: 100%; text-align: left; border: 0; border-bottom: 1px solid var(--border); background: transparent; padding: 12px 14px 12px 16px; cursor: pointer; }
+    .inbox-item:hover { background: var(--hover); }
+    .inbox-item.cursor { box-shadow: inset 3px 0 0 var(--faint); }
+    .inbox-item.active { background: var(--surface-3); box-shadow: inset 3px 0 0 var(--accent); }
+    .avatar { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 14px; background: hsl(var(--av-h, 30) var(--av-s) var(--av-l)); color: var(--av-text); flex: none; }
+    .avatar.lg { width: 42px; height: 42px; font-size: 16px; }
+    .it-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+    .it-from { font-weight: 600; font-size: 13.5px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .it-date { font-size: 11.5px; color: var(--faint); white-space: nowrap; }
+    .it-subject { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .it-snippet { font-size: 12.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+    .it-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+    .unread-dot { position: absolute; left: 5px; top: 26px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+    .inbox-item.unread .it-from, .inbox-item.unread .it-subject { font-weight: 700; color: var(--text); }
+
+    /* ---------- detail pane ---------- */
+    .detail-head { display: flex; align-items: flex-start; gap: 12px; padding: 18px 22px 12px; border-bottom: 1px solid var(--border); }
+    .detail-head h2 { margin: 0 0 4px; font-size: 18px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+    .detail-body { padding: 16px 22px 24px; }
+    .msg-body { white-space: pre-wrap; font-size: 14px; line-height: 1.65; overflow-wrap: anywhere; }
+    .info-strip { display: flex; gap: 8px; align-items: flex-start; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 9px 12px; font-size: 12.5px; color: var(--muted); margin-top: 12px; }
+    .translation { border-left: 3px solid var(--info); }
+    .reply-card { margin-top: 18px; border: 1px solid var(--border); border-radius: 12px; padding: 14px; background: var(--surface-2); }
+    .reply-card textarea { background: var(--surface); }
+    .note-line { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; font-size: 12px; color: var(--muted); }
+    .send-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+    .send-bar .spacer { flex: 1; }
+    .empty-state { height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 40px 24px; gap: 6px; }
+    .empty-state h3 { margin: 10px 0 0; font-size: 16px; }
+    .empty-state p { margin: 0 0 14px; color: var(--muted); font-size: 13px; max-width: 360px; }
+    .quick { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+    .kbd-help { margin-top: 18px; font-size: 11.5px; color: var(--faint); }
+    .kbd-help kbd { border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; font-family: inherit; }
+    .view-wrap { padding: 20px 24px 32px; max-width: 1080px; margin: 0 auto; }
+    .view-wrap.narrow { max-width: 820px; }
+    .view-title { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 14px; }
+    .view-title h1 { margin: 0; font-size: 20px; font-weight: 700; flex: 1; }
+
+    /* ---------- metrics ---------- */
+    .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 10px; margin-bottom: 12px; }
+    .kpi { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; background: var(--surface); }
+    .kpi .k-label { font-size: 12px; color: var(--muted); }
+    .kpi .k-value { font-size: 24px; font-weight: 700; letter-spacing: -.02em; margin: 2px 0; font-variant-numeric: tabular-nums; }
+    .kpi .k-sub { font-size: 11.5px; color: var(--faint); }
+    .mini-stats { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12.5px; color: var(--muted); margin-bottom: 12px; }
+    .mini-stats b { color: var(--text); font-variant-numeric: tabular-nums; }
+    .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+    .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+    .chart-wrap { position: relative; }
+    .chart-wrap svg { width: 100%; height: auto; display: block; }
+    .chart-wrap text { fill: var(--muted); font-size: 11px; }
+    .chart-tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 9px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.18); white-space: nowrap; }
+    .json-box { max-height: 280px; overflow: auto; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; white-space: pre-wrap; background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px; padding: 10px; margin-top: 8px; }
+    .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    @media (max-width: 1100px) { .two-col { grid-template-columns: 1fr; } }
+  </style>
 </head>
 <body>
-  <header class="topbar">
-    <div class="brand">📬 Mail Bot</div>
-    <div class="status-pill" id="statusPill">
-      <span class="dot" id="statusDot"></span>
-      <span id="statusText">Durum kontrol ediliyor…</span>
-    </div>
-  </header>
+<div class="app" id="app" data-view="inbox" data-pane="list">
+  <div id="bannerSlot"></div>
 
-  <main class="container">
-    <nav class="tabs">
-      <button class="tab-btn active" data-tab="settings">Ayarlar</button>
-      <button class="tab-btn" data-tab="logs">Kayıtlar</button>
-      <button class="tab-btn" data-tab="refunds" data-source="ebay">İadeler <span class="count" id="pendingCount" hidden></span></button>
-    </nav>
-
-    <section id="tab-settings" class="tab-panel active">
-      <div class="card">
-        <h2>Mesaj kaynağı</h2>
-        <div class="segmented" id="sourcePicker">
-          <button type="button" data-value="ebay">eBay mesajları</button>
-          <button type="button" data-value="gmail">E-posta (Gmail vb.)</button>
-        </div>
-        <p class="hint" id="sourceHint"></p>
+  <!-- ================= sol menü ================= -->
+  <aside class="pane sidebar" aria-label="Menü">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="m4 7 8 6 8-6"/></svg>
       </div>
+      <div class="flex-1 min-w-0">
+        <div class="brand-name">Mail Bot</div>
+        <div class="brand-sub">Yerel yapay zeka cevap asistanı</div>
+      </div>
+      <button class="icon-btn" id="themeBtn" type="button" title="Açık / koyu tema" aria-label="Temayı değiştir">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+      </button>
+    </div>
+
+    <div class="account" id="statusPill">
+      <div class="account-row"><span class="dot" id="statusDot"></span><span id="statusText">Durum kontrol ediliyor…</span></div>
+      <div class="account-row mt-1"><span id="dryBadge" class="dry-on" hidden>● Deneme modu açık: hiçbir şey gönderilmez</span></div>
+    </div>
+
+    <button class="btn primary compose-main" id="composeBtn" type="button">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+      Yeni E-posta
+    </button>
+
+    <div class="scroll">
+      <div class="nav-group">
+        <div class="nav-title">Kutular</div>
+        <nav id="channelPicker"></nav>
+      </div>
+      <div class="nav-group">
+        <div class="nav-title">Görünümler</div>
+        <button class="nav-btn active" data-view="inbox" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></svg>
+          <span class="grow">Gelen Kutusu</span></button>
+        <button class="nav-btn" data-view="metrics" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+          <span class="grow">Metrikler</span></button>
+        <button class="nav-btn" data-view="logs" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
+          <span class="grow">Kayıtlar</span></button>
+        <button class="nav-btn" data-view="refunds" id="refundsTab" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span class="grow">İadeler</span><span class="count alert" id="pendingCount" hidden></span></button>
+        <button class="nav-btn" data-view="settings" type="button">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+          <span class="grow">Ayarlar</span></button>
+      </div>
+    </div>
+
+    <div class="side-foot">
+      <div class="dry-pill">
+        <span>Deneme modu</span>
+        <label class="switch"><input type="checkbox" id="inboxDryRun" aria-label="Deneme modu"><span class="slider"></span></label>
+      </div>
+      <button id="checkNowBtn" class="btn" type="button">Şimdi Kontrol Et</button>
+      <button id="toggleBtn" class="btn primary" type="button">Botu Başlat</button>
+      <span id="footerMsg" class="msg"></span>
+    </div>
+  </aside>
+
+  <!-- ================= mesaj listesi ================= -->
+  <section class="pane listpane" aria-label="Mesajlar">
+    <div class="pane-head">
+      <button class="icon-btn mobile-only" type="button" data-pane-go="nav" aria-label="Menü">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+      <h1 id="inboxTitle">Gelen mesajlar</h1>
+      <span class="badge" id="inboxMode"></span>
+      <button class="icon-btn" id="refreshInbox" type="button" title="Yenile" aria-label="Yenile">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>
+    </div>
+    <div class="notice" id="channelNotice" hidden>
+      <span id="channelNoticeText"></span>
+      <button class="btn small" id="openSetup" type="button">Kurulumu aç</button>
+    </div>
+    <div id="mailToolbar">
+      <div class="search">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input type="search" id="mailSearch" placeholder="Gönderen, konu veya metin ara" aria-label="Mesajlarda ara">
+        <kbd>/</kbd>
+      </div>
+      <div class="chips" id="mailFilters" role="toolbar" aria-label="Filtreler"></div>
+      <div class="list-tools" data-channel="cankaya">
+        <span class="flex-1" id="studentHint"></span>
+        <button class="btn small" id="studentsBtn" type="button">Öğrenci Analizi</button>
+      </div>
+    </div>
+    <div class="scroll msg-list" id="inboxList" role="listbox" aria-label="Mesaj listesi"></div>
+  </section>
+
+  <!-- ================= sağ bölme ================= -->
+  <main class="pane mainpane">
+    <div class="scroll" id="mainScroll">
+
+      <!-- ---------- gelen kutusu: detay ---------- -->
+      <section id="view-inbox" class="view active">
+        <div id="detailEmpty" class="empty-state">
+          <svg width="150" height="110" viewBox="0 0 150 110" fill="none" aria-hidden="true">
+            <rect x="20" y="22" width="110" height="74" rx="12" fill="var(--surface-3)" stroke="var(--border-strong)"/>
+            <path d="M24 30 75 66l51-36" stroke="var(--border-strong)" stroke-width="2" fill="none"/>
+            <rect x="52" y="8" width="46" height="34" rx="8" fill="var(--surface)" stroke="var(--border-strong)"/>
+            <path d="M62 20h26M62 28h16" stroke="var(--faint)" stroke-width="3" stroke-linecap="round"/>
+            <circle cx="118" cy="24" r="9" fill="var(--accent)"/>
+            <path d="m114 24 3 3 5-6" stroke="var(--accent-ink)" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <h3>Burada henüz bir şey yok</h3>
+          <p>Bir mesaj seçin; taslak, kural kontrolü ve iki tıklamalı gönderim burada açılır.</p>
+          <div class="quick">
+            <button class="btn" id="qDraft" type="button">Taslak oluştur</button>
+            <button class="btn" id="qCompose" type="button">Yeni e-posta yaz</button>
+            <button class="btn" id="qMetrics" type="button">Metrikleri aç</button>
+          </div>
+          <div class="kbd-help"><kbd>j</kbd>/<kbd>k</kbd> veya <kbd>↑</kbd>/<kbd>↓</kbd> gezin · <kbd>Enter</kbd> aç · <kbd>/</kbd> ara · <kbd>Esc</kbd> geri</div>
+        </div>
+
+        <!-- yeni e-posta (Webmail) -->
+        <div id="composeCard" class="view-wrap narrow" hidden>
+          <div class="view-title">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="list" aria-label="Geri">←</button>
+            <h1>Yeni e-posta</h1>
+            <button class="btn small" id="composeClose" type="button">Kapat</button>
+          </div>
+          <div class="card">
+            <div class="row">
+              <label>Kime <input type="email" id="composeTo" placeholder="ad.soyad@cankaya.edu.tr"></label>
+              <label>Konu <input type="text" id="composeSubject"></label>
+            </div>
+            <div class="row">
+              <label class="full">Ne yazmak istiyorsunuz?
+                <textarea id="composeInstruction" rows="2" placeholder="Örn: CENG 407 öğrencilerine Salı dersinin iptal olduğunu duyur."></textarea>
+              </label>
+            </div>
+            <div class="actions tight"><button class="btn" id="composeDraft" type="button">Asistan Yazsın</button>
+              <span class="msg">Üslup ve dil, mesaj taslağındaki seçimlerden alınır.</span></div>
+            <div class="row mt-3"><label class="full">Metin <textarea id="composeText" rows="10"></textarea></label></div>
+            <div class="log-reason" id="composeNote"></div>
+            <div class="send-bar">
+              <span class="msg" id="composeMsg"></span><span class="spacer"></span>
+              <button class="btn primary" id="composeSend" type="button">İki Tıklamayla Onayla ve Gönder</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- öğrenci analizi (Webmail) -->
+        <div id="studentsCard" class="view-wrap" hidden>
+          <div class="view-title">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="list" aria-label="Geri">←</button>
+            <h1>Öğrenci analizi</h1>
+            <select id="studentsDays" style="width:auto">
+              <option value="7">Son 7 gün</option>
+              <option value="30" selected>Son 30 gün</option>
+              <option value="90">Son 90 gün</option>
+            </select>
+            <button class="btn small" id="studentsClose" type="button">Kapat</button>
+          </div>
+          <div class="card">
+            <p class="hint">Kimin kaç e-posta attığı, okunmuş olanlar dahil, yalnızca başlıklardan bu bilgisayarda sayılır ve
+              kaydedilmez. Bir satıra tıklayınca o kişinin e-postaları listelenir.</p>
+            <p class="msg" id="studentsSummary"></p>
+            <div class="overflow-x-auto" id="studentsList"></div>
+          </div>
+        </div>
+
+        <!-- mesaj detayı -->
+        <div id="detail" hidden>
+          <div class="detail-head">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="list" aria-label="Listeye dön">←</button>
+            <div class="avatar lg" id="dAvatar"></div>
+            <div class="flex-1 min-w-0">
+              <h2 id="dSubject"></h2>
+              <div class="text-sm"><strong id="dSenderName"></strong> <span class="muted" id="dSender"></span></div>
+              <div class="log-time" id="dTime"></div>
+              <div class="it-tags" id="dTags"></div>
+            </div>
+          </div>
+          <div class="detail-body">
+            <div class="actions tight">
+              <button class="btn small" id="translateBtn" type="button">Çevir</button>
+              <span id="mailAssist" data-channel="cankaya" class="inline-flex items-center gap-2">
+                <button class="btn small" id="summaryBtn" type="button">Özetle</button>
+              </span>
+              <span class="msg" id="dTranslateNote"></span>
+            </div>
+            <div class="info-strip" id="dSummaryWrap" hidden><strong>Özet</strong><span class="msg" id="dSummary"></span></div>
+            <div class="msg-body mt-3" id="dBody"></div>
+            <div class="log-reply translation" id="dTranslation" hidden></div>
+            <div class="info-strip" id="dContextWrap">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="flex:none;margin-top:2px"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v5h1"/></svg>
+              <span class="log-reason" style="margin:0" id="dContext"></span>
+            </div>
+
+            <div class="section-title mt" id="rulesTitle">Kural motoru</div>
+            <div class="grid2" id="dRules"></div>
+            <div class="log-reason warn" id="dViolations"></div>
+
+            <div id="replyArea" class="reply-card">
+              <div class="section-title">Önizleme ve düzenleme</div>
+              <div class="row" id="mailOptions" data-channel="cankaya" hidden>
+                <label class="full">Taslak nasıl hazırlansın?
+                  <div class="segmented" id="ckMode">
+                    <button type="button" data-value="template" class="active">Hoca Şablon Seçimi</button>
+                    <button type="button" data-value="auto">Otonom Yerel LLM Kararı</button>
+                  </div>
+                </label>
+                <label id="ckTemplateWrap">Şablon <select id="ckTemplate"></select></label>
+                <label id="ckToneWrap" hidden>Üslup
+                  <select id="ckTone">
+                    <option value="formal">Resmî</option>
+                    <option value="short">Çok kısa</option>
+                    <option value="warm">Sıcak</option>
+                  </select>
+                </label>
+                <label id="ckLanguageWrap" hidden>Dil
+                  <select id="ckLanguage">
+                    <option value="auto">Gönderenin dili</option>
+                    <option value="tr">Türkçe</option>
+                    <option value="en">İngilizce</option>
+                  </select>
+                </label>
+              </div>
+              <textarea id="dReply" rows="9" placeholder="Taslak burada görünür; göndermeden önce düzenleyebilirsiniz."></textarea>
+              <div class="note-line"><span id="dModelBadge"></span><span id="dNote"></span></div>
+              <div class="send-bar">
+                <button class="btn" id="draftBtn" type="button">Taslak Oluştur</button>
+                <button class="btn" id="dryRunBtn" type="button">Dry-Run Simülasyonu Yap</button>
+                <span class="spacer"></span>
+                <span class="badge dry_run" id="sendDryBadge" hidden>Deneme modu açık</span>
+                <button class="btn primary" id="sendBtn" type="button">İki Tıklamayla Onayla ve Gönder</button>
+              </div>
+            </div>
+            <div class="msg mt-2" id="dMsg"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- metrikler ---------- -->
+      <section id="view-metrics" class="view">
+        <div class="view-wrap">
+          <div class="view-title">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="nav" aria-label="Menü">☰</button>
+            <h1>Metrikler</h1>
+            <div class="segmented" id="metricsRange">
+              <button type="button" data-days="7">7 gün</button>
+              <button type="button" data-days="30" class="active">30 gün</button>
+              <button type="button" data-days="90">90 gün</button>
+            </div>
+            <button class="btn small" id="refreshMetrics" type="button">Yenile</button>
+          </div>
+          <div id="metricsBody"></div>
+        </div>
+      </section>
+
+      <!-- ---------- kayıtlar ---------- -->
+      <section id="view-logs" class="view">
+        <div class="view-wrap narrow">
+          <div class="view-title">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="nav" aria-label="Menü">☰</button>
+            <h1 id="logsTitle">İşlenen mesajlar</h1>
+            <button id="refreshLogsBtn" class="btn small" type="button">Yenile</button>
+          </div>
+          <p class="hint">Kanal soldaki <strong>Kutular</strong> listesinden değişir.</p>
+          <div id="logsList" class="logs-list"><p class="empty">Henüz kayıt yok.</p></div>
+        </div>
+      </section>
+
+      <!-- ---------- iadeler ---------- -->
+      <section id="view-refunds" class="view">
+        <div class="view-wrap narrow">
+          <div class="view-title">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="nav" aria-label="Menü">☰</button>
+            <h1>eBay iadeleri</h1>
+            <button id="refreshRefundsBtn" class="btn small" type="button">Yenile</button>
+          </div>
+          <div class="card">
+            <h2>Onay bekleyen iadeler</h2>
+            <div id="pendingList" class="logs-list"></div>
+          </div>
+          <div class="card">
+            <h2>Geçmiş</h2>
+            <div id="refundHistory" class="logs-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---------- ayarlar ---------- -->
+      <section id="view-settings" class="view">
+        <div class="view-wrap narrow">
+          <div class="view-title">
+            <button class="icon-btn mobile-only" type="button" data-pane-go="nav" aria-label="Menü">☰</button>
+            <h1 id="settingsTitle">Ayarlar</h1>
+          </div>
+          <div class="segmented mb-4 overflow-x-auto" id="settingsChannels"></div>
 
       <!-- ---------- eBay ---------- -->
-      <div class="card" data-source="ebay">
-        <h2>eBay bağlantısı</h2>
-        <div class="row">
+      <div class="card" data-channel="ebay">
+        <h2>eBay kurulumu</h2>
+        <ol class="help-list">
+          <li><a href="https://developer.ebay.com/signin" target="_blank" rel="noopener">developer.ebay.com</a> adresinde geliştirici hesabı açın.</li>
+          <li><strong>Application Keys</strong> sayfasında <em>Production</em> anahtar seti oluşturun: App ID = Client ID, Cert ID = Client Secret.</li>
+          <li><strong>User Tokens</strong> sayfasından satıcı hesabınızla izin verin. Kapsamlar: <code>commerce.message</code>, <code>sell.fulfillment</code>, <code>sell.finances</code>.</li>
+          <li>eBay'in istediği "Marketplace Account Deletion" bildirimini geliştirici panelinden ayarlayın.</li>
+        </ol>
+        <div class="row mt-3">
           <label>Ortam
-            <select id="ebay_env">
+            <select id="ebay_env" data-s>
               <option value="production">Gerçek hesap (Production)</option>
               <option value="sandbox">Test hesabı (Sandbox)</option>
             </select>
           </label>
           <label>eBay kullanıcı adınız (satıcı)
-            <input type="text" id="ebay_username" placeholder="magaza_adi">
+            <input type="text" id="ebay_username" data-s placeholder="magaza_adi">
           </label>
         </div>
         <div class="row">
-          <label>Client ID (App ID)
-            <input type="text" id="ebay_client_id" placeholder="Adiniz-uygulama-PRD-...">
-          </label>
-          <label>Client Secret (Cert ID)
-            <input type="password" id="ebay_client_secret" placeholder="PRD-...">
-          </label>
+          <label>Client ID (App ID) <input type="text" id="ebay_client_id" data-s placeholder="Adiniz-uygulama-PRD-..."></label>
+          <label>Client Secret (Cert ID) <input type="password" id="ebay_client_secret" data-s placeholder="PRD-..."></label>
         </div>
         <div class="row">
-          <label class="full">Refresh Token (User Token)
-            <input type="password" id="ebay_refresh_token" placeholder="v^1.1#i^1#...">
+          <label class="full">Refresh Token (User Token) <input type="password" id="ebay_refresh_token" data-s placeholder="v^1.1#i^1#..."></label>
+        </div>
+        <div class="row">
+          <label class="full">Yapay zekaya ek talimat (isteğe bağlı)
+            <textarea id="ebay_instructions" data-s rows="3" placeholder="Örn: Mağaza adımız Cozy Ceramics. Ürünlerimiz el yapımıdır."></textarea>
           </label>
         </div>
-        <div class="actions tight">
-          <button id="ebayTestBtn" class="btn small">eBay bağlantısını test et</button>
-          <span id="ebayTestMsg" class="msg"></span>
-        </div>
-        <details class="hint">
-          <summary>Bu bilgileri nereden alırım?</summary>
-          <ol class="help-list">
-            <li><a href="https://developer.ebay.com/signin" target="_blank" rel="noopener">developer.ebay.com</a>
-              adresinde ücretsiz bir geliştirici hesabı açın.</li>
-            <li><strong>Application Keys</strong> sayfasında bir <em>Production</em> anahtar seti oluşturun;
-              <strong>App ID</strong> = Client ID, <strong>Cert ID</strong> = Client Secret.</li>
-            <li><strong>User Tokens</strong> sayfasında "Get a Token from eBay via Your Application" deyin,
-              satıcı hesabınızla giriş yapıp izin verin. Kapsamlarda (scopes) şunlar seçili olmalı:
-              <code>commerce.message</code>, <code>sell.fulfillment</code>, <code>sell.finances</code>.
-              Size verilen <strong>Refresh Token</strong>'ı buraya yapıştırın (yaklaşık 18 ay geçerlidir).</li>
-            <li>eBay, gerçek anahtarları açmadan önce "Marketplace Account Deletion" bildirimleri için
-              bir ayar yapmanızı ister — geliştirici panelindeki yönergeleri izleyin.</li>
-          </ol>
-        </details>
+        <p class="hint">eBay cevapları her zaman çok nazik ve sıcak bir İngiliz İngilizcesiyle yazılır.</p>
       </div>
 
-      <div class="card" data-source="ebay">
+      <div class="card" data-channel="ebay">
         <h2>Hazır mesajlar</h2>
         <p class="hint">Alıcının mesajı bir hazır mesajın "ne zaman" açıklamasına uyuyorsa, yapay zeka o mesajı seçer ve
           aşağıdaki bilgiler siparişten otomatik doldurulur. Uymayan mesajlara yapay zeka kendisi nazik bir cevap yazar.</p>
@@ -92,10 +607,10 @@
         <button id="addTemplateBtn" class="btn small" type="button">+ Hazır mesaj ekle</button>
       </div>
 
-      <div class="card" data-source="ebay">
+      <div class="card" data-channel="ebay">
         <h2>İadeler</h2>
         <p class="hint">Yapay zeka yalnızca iade <em>önerir</em>. Karar aşağıdaki kurallarla verilir; alıcının mesajı bu
-          kuralları değiştiremez. Varsayılan olarak her iade <strong>İadeler</strong> sekmesinde sizin onayınızı bekler.</p>
+          kuralları değiştiremez. Varsayılan olarak her iade <strong>İadeler</strong> görünümünde sizin onayınızı bekler.</p>
         <p class="hint"><strong>İyi niyet ve kanıt:</strong> Sabit bir tutar yok. Mağazanızın sıradan bir siparişi (son 90
           günün ortanca sipariş tutarına kadar) ve son 90 günde başka iade istememiş bir alıcı için alıcının sözü yeterlidir.
           Daha büyük siparişlerde ve tekrarlayan taleplerde kusurun kargodan veya üründen kaynaklandığı kanıtlanmalıdır:
@@ -105,78 +620,229 @@
         <div class="row">
           <label class="switch-label full">
             <span>Kurallara uyan iadeleri otomatik yap</span>
-            <label class="switch">
-              <input type="checkbox" id="auto_refund">
-              <span class="slider"></span>
-            </label>
+            <label class="switch"><input type="checkbox" id="auto_refund" data-s><span class="slider"></span></label>
           </label>
         </div>
         <div class="row">
-          <label>Otomatik iade bütçesi (son 30 gün satışların %'si)
-            <input type="number" id="refund_volume_percent" min="0" step="0.5">
-          </label>
-          <label>"Ulaşmadı" iadesi için kargodan sonra en az (gün)
-            <input type="number" id="refund_min_days_after_shipping" min="0" step="1">
-          </label>
-          <label>Günde en fazla otomatik iade
-            <input type="number" id="refund_daily_limit" min="0" step="1">
-          </label>
-          <label>Fotoğraf kontrol modeli (Ollama)
-            <input type="text" id="evidence_model" placeholder="boş = yerel cevap modeli (qwen3.5:4b)">
-          </label>
+          <label>Otomatik iade bütçesi (son 30 gün satışların %'si) <input type="number" id="refund_volume_percent" data-s min="0" step="0.5"></label>
+          <label>"Ulaşmadı" iadesi için kargodan sonra en az (gün) <input type="number" id="refund_min_days_after_shipping" data-s min="0" step="1"></label>
+          <label>Günde en fazla otomatik iade <input type="number" id="refund_daily_limit" data-s min="0" step="1"></label>
+          <label>Fotoğraf kontrol modeli (Ollama) <input type="text" id="evidence_model" data-s placeholder="boş = yerel cevap modeli (qwen3.5:4b)"></label>
         </div>
         <div class="row">
           <label class="full">İade yapıldığında alıcıya gidecek mesaj (<code>{refund_amount}</code> iade tutarıdır)
-            <textarea id="refund_message" rows="6"></textarea>
+            <textarea id="refund_message" data-s rows="6"></textarea>
           </label>
         </div>
       </div>
 
-      <!-- ---------- E-posta ---------- -->
-      <div class="card" data-source="gmail">
-        <h2>E-posta bağlantısı</h2>
-        <div class="row">
-          <label>Sağlayıcı
-            <select id="provider">
-              <option value="gmail">Gmail</option>
-              <option value="outlook">Outlook / Office365</option>
-              <option value="yahoo">Yahoo</option>
-              <option value="yandex">Yandex</option>
-              <option value="custom">Diğer (manuel)</option>
+      <!-- ---------- Trendyol ---------- -->
+      <div class="card" data-channel="trendyol">
+        <h2>Trendyol kurulumu</h2>
+        <ol class="help-list">
+          <li>Satıcı panelinde <strong>Hesap Bilgilerim → Entegrasyon Bilgileri</strong> sayfasını ana kullanıcıyla açın.</li>
+          <li>Satıcı ID, API Key ve API Secret bilgilerini aşağıya yazın. Test ortamı anahtarları ayrıdır ve IP izni ister.</li>
+          <li>Kaydedip <strong>Bağlantıyı test et</strong> düğmesine basın.</li>
+        </ol>
+        <div class="row mt-3">
+          <label>Ortam
+            <select id="trendyol_env" data-s>
+              <option value="production">Gerçek hesap</option>
+              <option value="stage">Test (Stage)</option>
             </select>
           </label>
-          <label>E-posta adresi
-            <input type="email" id="email" placeholder="ornek@gmail.com">
-          </label>
+          <label>Satıcı ID <input type="text" id="trendyol_seller_id" data-s placeholder="123456"></label>
         </div>
         <div class="row">
-          <label>Uygulama şifresi (App Password)
-            <input type="password" id="app_password" placeholder="•••• •••• •••• ••••">
-          </label>
-          <label>Görünen ad (isteğe bağlı)
-            <input type="text" id="display_name" placeholder="Adınız Soyadınız">
-          </label>
+          <label>API Key <input type="text" id="trendyol_api_key" data-s></label>
+          <label>API Secret <input type="password" id="trendyol_api_secret" data-s></label>
+          <label>Mağaza kodu (storeFrontCode) <input type="text" id="trendyol_storefront" data-s placeholder="TR"></label>
         </div>
-        <div class="row custom-hosts" id="customHosts" hidden>
-          <label>IMAP sunucu:port
-            <input type="text" id="imap_combo" placeholder="imap.example.com:993">
-          </label>
-          <label>SMTP sunucu:port
-            <input type="text" id="smtp_combo" placeholder="smtp.example.com:587">
-          </label>
-        </div>
-        <p class="hint">
-          Gmail için normal şifreniz çalışmaz — Google hesabınızda 2 adımlı doğrulamayı açıp bir
-          <strong>Uygulama Şifresi</strong> oluşturmanız gerekir.
-        </p>
+        <p class="hint">Okunan: cevap bekleyen sorular ve işlem bekleyen iade talepleri. Sorulara buradan cevap verilir; cevap Trendyol
+          değerlendirmesinden sonra yayınlanır ve en az 10 karakter olmalıdır. İade talepleri kurallardan geçirilir, kabul veya ret satıcı panelinden yapılır.</p>
       </div>
 
-      <!-- ---------- Ortak ---------- -->
-      <div class="card">
-        <h2>Yapay zeka</h2>
+      <!-- ---------- Hepsiburada ---------- -->
+      <div class="card" data-channel="hepsiburada">
+        <h2>Hepsiburada kurulumu</h2>
+        <ol class="help-list">
+          <li>Satıcı panelinde <strong>Bilgilerim → Entegrasyon</strong> sayfasına gidin.</li>
+          <li><strong>Entegratör Bilgileri</strong> sekmesinden <strong>Servis Anahtarı</strong> alın; Merchant ID ile birlikte aşağıya yazın.</li>
+          <li>User-Agent olarak Hepsiburada'nın size verdiği geliştirici kullanıcı adını yazın, bu başlık zorunludur.</li>
+        </ol>
+        <div class="row mt-3">
+          <label>Ortam
+            <select id="hepsiburada_env" data-s>
+              <option value="production">Gerçek hesap</option>
+              <option value="sit">Test (SIT)</option>
+            </select>
+          </label>
+          <label>Merchant ID <input type="text" id="hepsiburada_merchant_id" data-s></label>
+        </div>
         <div class="row">
+          <label>API kullanıcı adı (boşsa Merchant ID) <input type="text" id="hepsiburada_username" data-s></label>
+          <label>Servis Anahtarı / şifre <input type="password" id="hepsiburada_password" data-s></label>
+          <label>User-Agent <input type="text" id="hepsiburada_user_agent" data-s></label>
+        </div>
+        <p class="hint">Okunan: Satıcıya Sor soruları ve talepler. Son cevap zamanı Hepsiburada'nın gönderdiği <code>expireDate</code> ile izlenir;
+          bu süre geçince soru otomatik kapanır ve cevaplanamaz. Talepler kurallardan geçirilir, kabul veya ret satıcı panelinden yapılır.</p>
+      </div>
+
+      <!-- ---------- Amazon ---------- -->
+      <div class="card" data-channel="amazon">
+        <h2>Amazon kurulumu</h2>
+        <p class="hint"><strong>Önemli:</strong> Amazon'un API'si alıcı mesajlarını okumaya izin vermez. Alıcı mesajları satıcının e-postasına
+          <code>@marketplace.amazon...</code> adresinden gelir, cevaplar aynı adrese gider. Bu yüzden iki bağlantı gerekir.</p>
+        <h2 class="mt-4">1. Alıcı mesajları (e-posta)</h2>
+        <ol class="help-list">
+          <li>Seller Central <strong>Bildirim Tercihleri</strong> bölümünde alıcı mesajlarının geldiği e-postayı belirleyin.</li>
+          <li>Bu adresi <strong>Yetkili Gönderenler</strong> listesinde tutun; Amazon başka adresten gelen cevabı kabul etmez.</li>
+          <li>E-posta sağlayıcınızdan bir uygulama şifresi alın.</li>
+        </ol>
+        <div class="row mt-3">
+          <label>Satıcı e-postası <input type="email" id="amazon_mail_address" data-s></label>
+          <label>E-posta uygulama şifresi <input type="password" id="amazon_mail_password" data-s></label>
+        </div>
+        <div class="row">
+          <label>IMAP sunucusu <input type="text" id="amazon_imap_host" data-s></label>
+          <label>SMTP sunucusu <input type="text" id="amazon_smtp_host" data-s></label>
+        </div>
+        <h2 class="mt-4">2. Sipariş bilgisi (SP-API, isteğe bağlı ama önerilir)</h2>
+        <ol class="help-list">
+          <li>Seller Central'da <strong>Develop Apps</strong> altında özel (private) uygulama kaydedin; Orders rolü gerekir.</li>
+          <li>Uygulamanın LWA Client ID ve Client Secret bilgilerini alın, <strong>Authorize</strong> ile Refresh Token üretin.</li>
+        </ol>
+        <div class="row mt-3">
+          <label>Bölge
+            <select id="amazon_region" data-s>
+              <option value="eu">Avrupa ve Türkiye</option>
+              <option value="na">Kuzey Amerika</option>
+              <option value="fe">Uzak Doğu</option>
+            </select>
+          </label>
+          <label>Pazar yeri
+            <select id="amazon_marketplace_id" data-s>
+              <option value="A33AVAJ2PDY3EV">Türkiye</option>
+              <option value="A1F83G8C2ARO7P">Birleşik Krallık</option>
+              <option value="A1PA6795UKMFR9">Almanya</option>
+              <option value="ATVPDKIKX0DER">ABD</option>
+            </select>
+          </label>
+        </div>
+        <div class="row">
+          <label>LWA Client ID <input type="text" id="amazon_lwa_client_id" data-s></label>
+          <label>LWA Client Secret <input type="password" id="amazon_lwa_client_secret" data-s></label>
+        </div>
+        <div class="row">
+          <label class="full">Refresh Token <input type="password" id="amazon_refresh_token" data-s></label>
+        </div>
+      </div>
+
+      <!-- ---------- ortak: pazaryerleri ---------- -->
+      <div class="card" data-channel="trendyol hepsiburada amazon">
+        <h2>Cevaplar</h2>
+        <p class="hint placeholders">Kargo sorularında siparişten doldurulur:
+          <code>{buyer_name}</code> <code>{carrier}</code> <code>{shipped_date}</code> <code>{tracking_number}</code> <code>{order_id}</code></p>
+        <div class="row" data-only="trendyol">
+          <label class="full">Kargom nerede hazır mesajı <textarea id="trendyol_order_template" data-s rows="6"></textarea></label>
+          <label class="full">Yapay zekaya ek talimat <textarea id="trendyol_instructions" data-s rows="2" placeholder="Örn: Mağazamız Kupa Dünyası. Ürünler el yapımıdır."></textarea></label>
+          <label class="switch-label full"><span>Otomatik cevapla (bot açıkken; iade talepleri her zaman sizde kalır)</span>
+            <label class="switch"><input type="checkbox" id="trendyol_auto_reply" data-s><span class="slider"></span></label></label>
+        </div>
+        <div class="row" data-only="hepsiburada">
+          <label class="full">Kargom nerede hazır mesajı <textarea id="hepsiburada_order_template" data-s rows="6"></textarea></label>
+          <label class="full">Yapay zekaya ek talimat <textarea id="hepsiburada_instructions" data-s rows="2"></textarea></label>
+          <label class="switch-label full"><span>Otomatik cevapla (bot açıkken; iade talepleri her zaman sizde kalır)</span>
+            <label class="switch"><input type="checkbox" id="hepsiburada_auto_reply" data-s><span class="slider"></span></label></label>
+        </div>
+        <div class="row" data-only="amazon">
+          <label class="full">Kargom nerede hazır mesajı <textarea id="amazon_order_template" data-s rows="6"></textarea></label>
+          <label class="full">Yapay zekaya ek talimat <textarea id="amazon_instructions" data-s rows="2"></textarea></label>
+          <label class="switch-label full"><span>Otomatik cevapla (bot açıkken; iade talepleri her zaman sizde kalır)</span>
+            <label class="switch"><input type="checkbox" id="amazon_auto_reply" data-s><span class="slider"></span></label></label>
+        </div>
+      </div>
+
+      <!-- ---------- Webmail ---------- -->
+      <div class="card" data-channel="cankaya">
+        <div class="logs-header">
+          <h2>Webmail bağlantısı</h2>
+          <span class="badge skipped" id="imapBadge">Bağlı değil</span>
+        </div>
+        <p class="hint">Webmail bir satıcı botu değil, e-posta asistanınızdır: gelen kutunuzu sıralar, özetler, taslak ve yeni e-posta yazar.
+          Kendiliğinden hiçbir şey göndermez. Gelen kutusu salt okunur açılır, e-postalar okundu olarak işaretlenmez.</p>
+        <div class="row mt-3">
+          <label>E-posta <input type="email" id="ck_email" placeholder="ad.soyad@cankaya.edu.tr" autocomplete="off"></label>
+          <label>Şifre (yalnızca bu oturumda bellekte tutulur) <input type="password" id="ck_password" autocomplete="off"></label>
+        </div>
+        <div class="actions tight">
+          <button class="btn small primary" id="ckConnect" type="button">Sunucuya Bağlan</button>
+          <button class="btn small" id="ckDisconnect" type="button">Bağlantıyı Kes</button>
+          <span class="msg" id="ckMsg"></span>
+        </div>
+        <div class="row mt-3">
+          <label class="full">Sunucu (boşsa mail.cankaya.edu.tr)
+            <input type="text" id="webmail_host" data-s placeholder="mail.cankaya.edu.tr">
+          </label>
+        </div>
+        <p class="hint">Kampüs dışındaysanız sunucuya ulaşmak için üniversitenin VPN bağlantısı gerekebilir.</p>
+      </div>
+
+      <div class="card" data-channel="cankaya">
+        <h2>Asistan</h2>
+        <div class="row">
+          <label class="full">Adınız ve unvanınız (imza) <input type="text" id="webmail_instructor" data-s placeholder="Dr. Ad Soyad"></label>
+          <label>Varsayılan üslup
+            <select id="webmail_tone" data-s>
+              <option value="formal">Resmî</option>
+              <option value="short">Çok kısa</option>
+              <option value="warm">Sıcak</option>
+            </select>
+          </label>
+          <label>Varsayılan dil
+            <select id="webmail_language" data-s>
+              <option value="auto">Gönderenin dili (otomatik)</option>
+              <option value="tr">Türkçe</option>
+              <option value="en">İngilizce</option>
+            </select>
+          </label>
+        </div>
+      </div>
+
+      <div class="card" data-channel="cankaya">
+        <h2>Ders izlencesi</h2>
+        <p class="hint">Şablonlar ve yerel model yalnızca buradaki bilgileri kullanır. Kendi dersinizi yazın, bitince
+          <code>_sample</code> alanını <code>false</code> yapın; kayıt bilgisayarınızda kalır.</p>
+        <div class="row mt-3"><label class="full">İzlence (JSON) <textarea id="syllabusText" rows="14" class="font-mono"></textarea></label></div>
+        <div class="actions tight">
+          <button class="btn small" id="syllabusSave" type="button">İzlenceyi Kaydet</button>
+          <span class="msg" id="syllabusMsg"></span>
+        </div>
+      </div>
+
+      <!-- ---------- her kanal ---------- -->
+      <div class="actions">
+        <button id="saveBtn" class="btn primary" type="button">Ayarları Kaydet</button>
+        <span id="saveMsg" class="msg"></span>
+      </div>
+
+      <div class="card">
+        <h2 id="proofTitle">Çalıştığını göster</h2>
+        <p class="hint"><strong>Bağlantıyı test et</strong> kayıtlı bilgilerinizle gerçek servise bağlanır.
+          <strong>Örnek akışı çalıştır</strong> anahtar gerektirmez: gerçek kodu sahte bir sunucuya karşı baştan sona çalıştırır, gerçek kimseye bir şey gitmez.</p>
+        <div class="actions tight">
+          <button id="channelTestBtn" class="btn small" type="button">Bağlantıyı test et</button>
+          <button id="proofBtn" class="btn small" type="button">Örnek akışı çalıştır</button>
+        </div>
+        <div class="msg" id="proofMsg"></div>
+        <ol class="log-reason list-decimal pl-5" id="proofSteps"></ol>
+      </div>
+
+      <details class="card" id="sharedSettings">
+        <summary class="cursor-pointer text-sm font-semibold uppercase tracking-wide muted">Tüm kanallar: yapay zeka ve deneme modu</summary>
+        <div class="row mt-4">
           <label>Sağlayıcı
-            <select id="llm_provider">
+            <select id="llm_provider" data-s>
               <option value="ollama">Ollama — yerel model, veri dışarı çıkmaz (önerilen)</option>
               <option value="gemini">Google Gemini — ücretsiz kota</option>
               <option value="groq">Groq — ücretsiz kota</option>
@@ -185,130 +851,1464 @@
             </select>
           </label>
           <label>Model (boş bırakırsanız varsayılan)
-            <input type="text" id="llm_model" list="modelOptions" placeholder="">
+            <input type="text" id="llm_model" data-s list="modelOptions" placeholder="">
             <datalist id="modelOptions"></datalist>
           </label>
         </div>
-        <div class="row" data-provider="anthropic">
-          <label>Anthropic API anahtarı
-            <input type="password" id="anthropic_api_key" placeholder="sk-ant-...">
-          </label>
-        </div>
-        <div class="row" data-provider="gemini">
-          <label>Gemini API anahtarı
-            <input type="password" id="gemini_api_key" placeholder="AQ.... (eski anahtarlar AIza... ile başlar)">
-          </label>
-        </div>
-        <div class="row" data-provider="groq">
-          <label>Groq API anahtarı
-            <input type="password" id="groq_api_key" placeholder="gsk_...">
-          </label>
-        </div>
-        <div class="row" data-provider="openrouter">
-          <label>OpenRouter API anahtarı
-            <input type="password" id="openrouter_api_key" placeholder="sk-or-...">
-          </label>
-        </div>
-        <div class="row" data-provider="ollama">
-          <label>Ollama adresi
-            <input type="text" id="ollama_url" placeholder="http://localhost:11434">
-          </label>
-        </div>
+        <div class="row" data-provider="anthropic"><label>Anthropic API anahtarı <input type="password" id="anthropic_api_key" data-s placeholder="sk-ant-..."></label></div>
+        <div class="row" data-provider="gemini"><label>Gemini API anahtarı <input type="password" id="gemini_api_key" data-s placeholder="AQ.... (eski anahtarlar AIza... ile başlar)"></label></div>
+        <div class="row" data-provider="groq"><label>Groq API anahtarı <input type="password" id="groq_api_key" data-s placeholder="gsk_..."></label></div>
+        <div class="row" data-provider="openrouter"><label>OpenRouter API anahtarı <input type="password" id="openrouter_api_key" data-s placeholder="sk-or-..."></label></div>
+        <div class="row" data-provider="ollama"><label>Ollama adresi <input type="text" id="ollama_url" data-s placeholder="http://localhost:11434"></label></div>
         <p class="hint" id="providerHint"></p>
-        <div class="row" data-source="ebay">
-          <label class="full">Yapay zekaya ek talimat (isteğe bağlı)
-            <textarea id="ebay_instructions" rows="3" placeholder="Örn: Mağaza adımız Cozy Ceramics. Ürünlerimiz el yapımıdır, küçük renk farkları olabilir."></textarea>
-          </label>
-        </div>
-        <p class="hint" data-source="ebay">eBay cevapları her zaman çok nazik ve sıcak bir İngiliz İngilizcesiyle yazılır.</p>
-        <div class="row" data-source="gmail">
-          <label class="full">Cevap tarzı talimatı
-            <textarea id="persona_instructions" rows="3" placeholder="Örn: Samimi ama profesyonel bir dille, Türkçe ve kısa cevap ver."></textarea>
-          </label>
-        </div>
-        <div class="row" data-source="gmail">
-          <label class="full">İmza (isteğe bağlı)
-            <textarea id="signature" rows="2" placeholder="Örn: Saygılarımla, Ad Soyad"></textarea>
-          </label>
-        </div>
-      </div>
-
-      <div class="card">
-        <h2>Davranış</h2>
-        <div class="row">
-          <label>Kontrol sıklığı (saniye)
-            <input type="number" id="poll_interval_seconds" min="15" step="15" value="60">
-          </label>
+        <p class="hint">Gelen Kutusu taslakları, buradaki seçimden bağımsız olarak yalnızca yerel modelle yazılır. Bulut seçimi eBay botunu etkiler.</p>
+        <div class="row mt-3">
+          <label>Kontrol sıklığı (saniye) <input type="number" id="poll_interval_seconds" data-s min="15" step="15" value="60"></label>
           <label class="switch-label">
             <span>Deneme modu (hiçbir şey gönderme / iade yapma, sadece kaydet)</span>
-            <label class="switch">
-              <input type="checkbox" id="dry_run">
-              <span class="slider"></span>
-            </label>
+            <label class="switch"><input type="checkbox" id="dry_run" data-s><span class="slider"></span></label>
           </label>
         </div>
-        <div class="row" data-source="gmail">
-          <label class="full">Yok sayılacak gönderen anahtar kelimeleri (virgülle ayırın)
-            <input type="text" id="ignore_keywords" placeholder="noreply, bildirim@, mailer-daemon">
+        <div class="row mt-3">
+          <label class="switch-label">
+            <span>Gelen mesajları otomatik çevir (yalnızca başka dildeyse, yerel modelle)</span>
+            <label class="switch"><input type="checkbox" id="auto_translate" data-s><span class="slider"></span></label>
+          </label>
+          <label>Çeviri dili
+            <select id="translate_target" data-s>
+              <option value="tr">Türkçe</option>
+              <option value="en">İngilizce</option>
+            </select>
           </label>
         </div>
-      </div>
-
-      <div class="actions">
-        <button id="saveBtn" class="btn primary">Ayarları Kaydet</button>
-        <button id="testLlmBtn" class="btn">Yapay Zekayı Test Et</button>
-        <span id="saveMsg" class="msg"></span>
-      </div>
-      <div class="card" id="testResult" hidden></div>
-
-      <div class="card" id="help">
-        <h2>Nasıl çalışır?</h2>
-        <ol class="help-list">
-          <li>Mesaj kaynağını seçin ve bağlantı bilgilerini girin.</li>
-          <li>Bir yapay zeka sağlayıcısı seçip anahtarını yapıştırın (en kolay ücretsiz seçenek
-            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Gemini</a>).</li>
-          <li><strong>Ayarları Kaydet</strong>, sonra <strong>Yapay Zekayı Test Et</strong> ile örnek bir
-            mesaja nasıl cevap verdiğini görün.</li>
-          <li>Önce <strong>Deneme modu</strong> açıkken çalıştırın; "Kayıtlar" sekmesinden botun ne yapacağını
-            görüp emin olunca kapatın.</li>
-          <li>Alt kısımdaki <strong>Botu Başlat</strong> düğmesine basın.</li>
-        </ol>
-      </div>
-    </section>
-
-    <section id="tab-logs" class="tab-panel">
-      <div class="card">
-        <div class="logs-header">
-          <h2>İşlenen mesajlar</h2>
-          <button id="refreshLogsBtn" class="btn small">Yenile</button>
+        <div class="actions tight"><button id="testLlmBtn" class="btn small" type="button">Yapay Zekayı Test Et</button></div>
+        <div id="testResult" class="mt-3" hidden></div>
+      </details>
         </div>
-        <div id="logsList" class="logs-list">
-          <p class="empty">Henüz kayıt yok.</p>
-        </div>
-      </div>
-    </section>
-
-    <section id="tab-refunds" class="tab-panel">
-      <div class="card">
-        <div class="logs-header">
-          <h2>Onay bekleyen iadeler</h2>
-          <button id="refreshRefundsBtn" class="btn small">Yenile</button>
-        </div>
-        <div id="pendingList" class="logs-list"></div>
-      </div>
-      <div class="card">
-        <h2>Geçmiş</h2>
-        <div id="refundHistory" class="logs-list"></div>
-      </div>
-    </section>
+      </section>
+    </div>
   </main>
+</div>
 
-  <footer class="bottombar">
-    <button id="checkNowBtn" class="btn">Şimdi Kontrol Et</button>
-    <button id="toggleBtn" class="btn primary large">Botu Başlat</button>
-    <span id="footerMsg" class="msg"></span>
-  </footer>
+<script>
+const $ = (id) => document.getElementById(id);
 
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
+const STATUS_LABELS = {
+  sent: "Gönderildi",
+  skipped: "Atlandı",
+  dry_run: "Deneme",
+  error: "Hata",
+  simulated: "Gönderilmedi",
+  sample: "Örnek akış",
+};
+
+const REFUND_STATUS_LABELS = {
+  pending: "Onay bekliyor",
+  processing: "İşleniyor",
+  refunded: "İade yapıldı",
+  rejected: "Reddedildi",
+  failed: "Başarısız",
+};
+
+const REFUND_REASON_LABELS = {
+  ITEM_NOT_RECEIVED: "Ürün ulaşmadı",
+  ITEM_NOT_AS_DESCRIBED: "Hasarlı / açıklamaya uymuyor",
+  BUYER_CANCEL: "Alıcı iptal istedi",
+  OTHER_ADJUSTMENT: "Diğer",
+};
+
+const SECRET_KEYS = [
+  "anthropic_api_key", "gemini_api_key", "groq_api_key", "openrouter_api_key", "ebay_client_secret", "ebay_refresh_token",
+  "trendyol_api_secret", "hepsiburada_password", "amazon_lwa_client_secret", "amazon_refresh_token", "amazon_mail_password",
+];
+
+const PROVIDER_HINTS = {
+  gemini: 'Ücretsiz anahtar: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> — Google hesabınızla giriş yapıp "Create API key" deyin. Varsayılan model en güçlü ücretsiz model olan <strong>Gemini 3.8 Flash</strong>; günlük kota dolarsa bot otomatik olarak sıradaki ücretsiz modele geçer.<br><strong>Gizlilik:</strong> Google, ücretsiz katmanda gönderilen verileri ürünlerini geliştirmek için kullanabilir — yani gelen mesajlarınızın içeriği de. Hassas yazışmalarınız varsa ücretli katmanı, Claude\'u veya bilgisayarınızda çalışan Ollama\'yı tercih edin.',
+  groq: 'Ücretsiz anahtar: <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> — çok hızlı, dakikalık istek sınırı var.',
+  openrouter: 'Ücretsiz anahtar: <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a> — adı ":free" ile biten modeller ücretsizdir.',
+  ollama: '<strong>Tamamen yerel:</strong> mesajlar bilgisayarınızdan hiç çıkmaz, anahtar ve ücret yok. <a href="https://ollama.com/download" target="_blank" rel="noopener">ollama.com</a> adresinden kurup terminalde <code>ollama pull qwen3.5:4b</code> çalıştırın.',
+  anthropic: 'Ücretli: <a href="https://console.anthropic.com/" target="_blank" rel="noopener">console.anthropic.com</a> üzerinden anahtar alınır, kullandıkça ödenir.',
+};
+
+let providers = {};
+let isDemo = false;
+let settingsCache = {};
+
+// ---- küçük yardımcılar ------------------------------------------------------------
+function store(key, value) {
+  try {
+    if (value === undefined) return localStorage.getItem(key);
+    localStorage.setItem(key, value);
+  } catch (e) { /* özel pencere veya kapalı depolama: tercih yalnızca bu oturumda kalır */ }
+  return null;
+}
+
+function showDemoBanner(message) {
+  if (document.getElementById("demoBanner")) return;
+  const banner = document.createElement("div");
+  banner.id = "demoBanner";
+  banner.className = "demo-banner";
+  banner.textContent = message;
+  $("bannerSlot").prepend(banner);
+}
+
+function escapeHtml(str) {
+  const div = document.createElement("div");
+  div.textContent = str == null ? "" : String(str);
+  return div.innerHTML.replace(/"/g, "&quot;");
+}
+
+function flash(el, text, ok, ms = 5000) {
+  el.textContent = text || "";
+  el.className = ok === undefined ? "msg" : ok ? "msg ok" : "msg err";
+  if (ms) setTimeout(() => (el.textContent = ""), ms);
+}
+
+function num(n) {
+  return n == null || Number.isNaN(Number(n)) ? "—" : Number(n).toLocaleString("tr-TR");
+}
+
+function pct(v) {
+  if (v == null || Number.isNaN(Number(v))) return "—";
+  const p = Number(v) <= 1 ? Number(v) * 100 : Number(v);
+  return "%" + p.toLocaleString("tr-TR", { maximumFractionDigits: 1 });
+}
+
+function duration(ms) {
+  if (ms == null) return "—";
+  return ms >= 1000 ? (ms / 1000).toLocaleString("tr-TR", { maximumFractionDigits: 1 }) + " sn" : `${ms} ms`;
+}
+
+function hueOf(text) {
+  let h = 0;
+  for (const ch of String(text || "")) h = (h * 31 + ch.codePointAt(0)) % 360;
+  return h;
+}
+
+function initial(name) {
+  const t = String(name || "?").trim().replace(/^["'<]+/, "");
+  return (t[0] || "?").toLocaleUpperCase("tr");
+}
+
+function avatarHtml(name, key) {
+  return `<span class="avatar" style="--av-h:${hueOf(key || name)}" aria-hidden="true">${escapeHtml(initial(name))}</span>`;
+}
+
+function shortDate(value) {
+  const d = new Date(value);
+  if (!value || Number.isNaN(d.getTime())) return String(value || "").slice(0, 16);
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString("tr-TR", { day: "numeric", month: "short", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) });
+}
+
+function longDate(value) {
+  const d = new Date(value);
+  if (!value || Number.isNaN(d.getTime())) return String(value || "");
+  return d.toLocaleString("tr-TR", { dateStyle: "medium", timeStyle: "short" });
+}
+
+// ---- tema -------------------------------------------------------------------------
+$("themeBtn").addEventListener("click", () => {
+  const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  store("mailbot-theme", next);
+});
+
+// ---- yapay zeka sağlayıcısı ------------------------------------------------
+function updateProviderUI() {
+  const p = $("llm_provider").value;
+  document.querySelectorAll("[data-provider]").forEach((row) => {
+    row.hidden = row.dataset.provider !== p;
+  });
+  $("providerHint").innerHTML = PROVIDER_HINTS[p] || "";
+  $("llm_model").placeholder = providers[p] ? providers[p].default_model : "";
+  const models = (providers[p] && providers[p].models) || [];
+  $("modelOptions").innerHTML = models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
+  if (p === "ollama") loadOllamaModels();
+}
+
+async function loadOllamaModels() {
+  const status = document.createElement("div");
+  status.className = "log-reason";
+  status.textContent = "Ollama kontrol ediliyor…";
+  $("providerHint").appendChild(status);
+  try {
+    const data = await (await fetch("/api/ollama/models")).json();
+    if ($("llm_provider").value !== "ollama") return;
+    if (data.demo) {
+      status.className = "log-reason";
+      status.textContent = "Demo: yerel model (qwen3.5:4b) satıcının bilgisayarında çalışır, bu sunucuda değil.";
+      return;
+    }
+    if (!data.ok) {
+      status.className = "log-reason msg err";
+      status.textContent = data.message;
+      return;
+    }
+    $("modelOptions").innerHTML = data.models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join("");
+    status.className = data.models.length ? "log-reason msg ok" : "log-reason warn";
+    status.textContent = data.models.length
+      ? `Ollama çalışıyor. Kurulu modeller: ${data.models.join(", ")}`
+      : "Ollama çalışıyor ama hiç model kurulu değil.";
+  } catch (e) {
+    status.className = "log-reason msg err";
+    status.textContent = "Ollama kontrol edilemedi: " + e.message;
+  }
+}
+
+$("llm_provider").addEventListener("change", () => {
+  $("llm_model").value = "";
+  updateProviderUI();
+});
+
+// ---- görünümler ve dar ekran bölmeleri ---------------------------------------
+let currentView = "inbox";
+
+function setPane(pane) {
+  $("app").dataset.pane = pane;
+}
+
+function showView(name) {
+  currentView = name;
+  $("app").dataset.view = name;
+  document.querySelectorAll(".nav-btn[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+  document.querySelectorAll("main .view").forEach((p) => p.classList.toggle("active", p.id === "view-" + name));
+  $("mainScroll").scrollTop = 0;
+  setPane(name === "inbox" ? (detailMode === "empty" ? "list" : "detail") : "detail");
+  if (name === "logs") loadLogs();
+  if (name === "settings" && currentChannel === "cankaya") loadSyllabus();
+  if (name === "refunds") loadRefunds();
+  if (name === "metrics") loadMetrics();
+}
+const showTab = showView;
+
+document.querySelectorAll(".nav-btn[data-view]").forEach((btn) => {
+  btn.addEventListener("click", () => showView(btn.dataset.view));
+});
+document.querySelectorAll("[data-pane-go]").forEach((btn) => {
+  btn.addEventListener("click", () => setPane(btn.dataset.paneGo));
+});
+
+// ---- hazır mesajlar ---------------------------------------------------------
+function templateBlock(t = { name: "", when: "", text: "" }) {
+  const wrap = document.createElement("div");
+  wrap.className = "template-item";
+  wrap.innerHTML = `
+    <div class="row">
+      <label>Adı
+        <input type="text" class="t-name" placeholder="Örn: Siparişim nerede">
+      </label>
+      <button type="button" class="btn small danger t-remove self-end">Sil</button>
+    </div>
+    <div class="row">
+      <label class="full">Ne zaman kullanılsın? (yapay zeka bu açıklamaya bakarak seçer)
+        <input type="text" class="t-when" placeholder="Örn: The buyer asks where their order is or says it hasn't arrived.">
+      </label>
+    </div>
+    <div class="row">
+      <label class="full">Mesaj
+        <textarea class="t-text" rows="7"></textarea>
+      </label>
+    </div>`;
+  wrap.querySelector(".t-name").value = t.name || "";
+  wrap.querySelector(".t-when").value = t.when || "";
+  wrap.querySelector(".t-text").value = t.text || "";
+  wrap.querySelector(".t-remove").addEventListener("click", () => wrap.remove());
+  return wrap;
+}
+
+function renderTemplates(templates) {
+  const list = $("templatesList");
+  list.innerHTML = "";
+  (templates || []).forEach((t) => list.appendChild(templateBlock(t)));
+}
+
+function collectTemplates() {
+  return [...document.querySelectorAll(".template-item")]
+    .map((el) => ({
+      name: el.querySelector(".t-name").value.trim(),
+      when: el.querySelector(".t-when").value.trim(),
+      text: el.querySelector(".t-text").value,
+    }))
+    .filter((t) => t.name && t.text.trim());
+}
+
+$("addTemplateBtn").addEventListener("click", () => {
+  const block = templateBlock();
+  $("templatesList").appendChild(block);
+  block.querySelector(".t-name").focus();
+});
+
+// ---- ayarlar ------------------------------------------------------------------
+function settingFields() {
+  return [...document.querySelectorAll("[data-s]")];
+}
+
+async function loadSettings() {
+  const s = await (await fetch("/api/settings")).json();
+  settingsCache = s;
+  settingFields().forEach((input) => {
+    if (input.type === "checkbox") input.checked = !!s[input.id];
+    else if (SECRET_KEYS.includes(input.id)) {
+      if (!input.dataset.origPlaceholder) input.dataset.origPlaceholder = input.placeholder;
+      input.value = "";
+      input.placeholder = s["has_" + input.id] ? "•••• kayıtlı (değiştirmek için yazın)" : input.dataset.origPlaceholder;
+    } else input.value = s[input.id] ?? "";
+  });
+  renderTemplates(s.templates);
+  updateProviderUI();
+  $("inboxDryRun").checked = !!s.dry_run;
+  updateDryIndicators();
+  $("ckTone").value = s.webmail_tone || "formal";
+  $("ckLanguage").value = s.webmail_language || "auto";
+}
+
+function updateDryIndicators() {
+  const on = $("inboxDryRun").checked;
+  $("dryBadge").hidden = !on;
+  $("sendDryBadge").hidden = !on;
+}
+
+// Saves only what this channel shows, plus the shared card.
+async function saveSettings() {
+  const payload = { source: "ebay" };
+  settingFields().forEach((input) => {
+    const card = input.closest("[data-channel]");
+    if (card && !inChannel(card)) return;
+    if (input.type === "checkbox") payload[input.id] = input.checked;
+    else if (SECRET_KEYS.includes(input.id) || input.type === "password") payload[input.id] = input.value.trim();
+    else payload[input.id] = input.value;
+  });
+  if (currentChannel === "ebay") payload.templates = collectTemplates();
+  payload.poll_interval_seconds = parseInt($("poll_interval_seconds").value, 10) || 60;
+
+  const data = await postJson("/api/settings", payload);
+  if (!data.ok) throw new Error(data.message || "Kaydedilemedi");
+  await loadSettings();
+  await loadChannels();
+}
+
+$("saveBtn").addEventListener("click", async () => {
+  flash($("saveMsg"), "Kaydediliyor…", undefined, 0);
+  try {
+    await saveSettings();
+    flash($("saveMsg"), "Kaydedildi ✓", true);
+  } catch (e) {
+    flash($("saveMsg"), "Hata: " + e.message, false);
+  }
+});
+
+$("channelTestBtn").addEventListener("click", async () => {
+  const btn = $("channelTestBtn");
+  btn.disabled = true;
+  $("proofSteps").innerHTML = "";
+  flash($("proofMsg"), "Kaydedilip test ediliyor…", undefined, 0);
+  try {
+    if (!isDemo) await saveSettings();
+    const data = await postJson(`/api/channels/${currentChannel}/test`);
+    flash($("proofMsg"), data.message, data.ok, 0);
+    await loadChannels();
+  } catch (e) {
+    flash($("proofMsg"), "Hata: " + e.message, false, 0);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("proofBtn").addEventListener("click", async () => {
+  const data = await postJson(`/api/channels/${currentChannel}/proof`);
+  flash($("proofMsg"), data.message, data.ok, 0);
+  $("proofSteps").innerHTML = (data.steps || []).map(stepRow).join("");
+  loadLogs();
+});
+
+function stepRow(step) {
+  return `<li><code>${escapeHtml(step.what)}</code> → ${escapeHtml(step.result)}</li>`;
+}
+
+// ---- durum / başlat-durdur ---------------------------------------------
+async function refreshStatus() {
+  const s = await (await fetch("/api/status")).json();
+  const dot = $("statusDot");
+  const text = $("statusText");
+  const toggleBtn = $("toggleBtn");
+
+  if (s.demo) {
+    isDemo = true;
+    showDemoBanner(s.demo_message);
+  }
+  if (s.last_error) {
+    dot.className = "dot error";
+    text.textContent = "Hata: " + s.last_error;
+  } else if (s.running) {
+    dot.className = "dot on";
+    text.textContent = "Bot çalışıyor" + (s.last_check ? " · son kontrol: " + s.last_check : "");
+  } else {
+    dot.className = "dot off";
+    text.textContent = "Bot durduruldu";
+  }
+  text.title = text.textContent;
+  toggleBtn.textContent = s.running ? "Botu Durdur" : "Botu Başlat";
+  toggleBtn.classList.toggle("stop", !!s.running);
+  toggleBtn.classList.toggle("primary", !s.running);
+}
+
+$("toggleBtn").addEventListener("click", async () => {
+  const isRunning = $("toggleBtn").textContent.includes("Durdur");
+  $("toggleBtn").disabled = true;
+  try {
+    const data = await (await fetch(isRunning ? "/api/stop" : "/api/start", { method: "POST" })).json();
+    flash($("footerMsg"), data.message, data.ok);
+  } finally {
+    $("toggleBtn").disabled = false;
+    await refreshStatus();
+  }
+});
+
+$("checkNowBtn").addEventListener("click", async () => {
+  $("checkNowBtn").disabled = true;
+  flash($("footerMsg"), "Kontrol ediliyor…", undefined, 0);
+  try {
+    const data = await (await fetch("/api/check-now", { method: "POST" })).json();
+    flash($("footerMsg"), data.message, data.ok);
+    await loadLogs();
+    await loadRefunds();
+  } finally {
+    $("checkNowBtn").disabled = false;
+    await refreshStatus();
+  }
+});
+
+// ---- kayıtlar ---------------------------------------------------------------
+async function loadLogs() {
+  const logs = await (await fetch(`/api/logs?channel=${encodeURIComponent(currentChannel)}`)).json();
+  const label = (channels.find((c) => c.key === currentChannel) || {}).label || "";
+  $("logsTitle").textContent = `${label} kayıtları`;
+  const list = $("logsList");
+  if (!logs.length) {
+    list.innerHTML = '<p class="empty">Henüz kayıt yok.</p>';
+    return;
+  }
+  list.innerHTML = logs
+    .map((log) => `
+      <div class="log-item">
+        <div class="log-top">
+          <span class="log-from">${escapeHtml(log.from)}</span>
+          <span class="badge ${escapeHtml(log.status)}">${escapeHtml(STATUS_LABELS[log.status] || log.status)}</span>
+        </div>
+        <div class="log-subject">${escapeHtml(log.subject)}</div>
+        ${log.snippet ? `<div class="log-quote">“${escapeHtml(log.snippet)}”</div>` : ""}
+        ${log.reply_text ? `<div class="log-reply">${escapeHtml(log.reply_text)}</div>` : ""}
+        ${log.reason ? `<div class="log-reason">${escapeHtml(log.reason)}</div>` : ""}
+        ${log.steps ? `<details class="hint"><summary>Yapılan ${log.steps.length} istek</summary><ol class="log-reason list-decimal pl-5">${log.steps.map(stepRow).join("")}</ol></details>` : ""}
+        <div class="log-time">${escapeHtml(log.timestamp)}${log.model ? " · " + escapeHtml(log.model) : ""}</div>
+      </div>`)
+    .join("");
+}
+
+$("refreshLogsBtn").addEventListener("click", loadLogs);
+
+// ---- iadeler ------------------------------------------------------------------
+function money(amount, currency) {
+  const symbols = { GBP: "£", EUR: "€", USD: "$" };
+  const value = Number(amount);
+  if (Number.isNaN(value)) return "";
+  return symbols[currency] ? symbols[currency] + value.toFixed(2) : `${value.toFixed(2)} ${currency}`;
+}
+
+const EVIDENCE_LABELS = {
+  verified: "Kanıtlandı",
+  rejected: "Alıcı aleyhine",
+  unverified: "Doğrulanamadı",
+  missing: "Kanıt yok",
+};
+const RESPONSIBILITY_LABELS = { shipping: "kargo", product: "ürün", buyer: "alıcı", unclear: "belirsiz" };
+
+function evidenceBlock(ev) {
+  if (!ev) return "";
+  const photos = (ev.photos || []).map((p) => `<li>${escapeHtml(p.name)}: ${
+    p.error ? escapeHtml(p.error) : `${escapeHtml(p.description)} (sorumlu: ${escapeHtml(RESPONSIBILITY_LABELS[p.responsibility] || p.responsibility)})`
+  }</li>`).join("");
+  return `<div class="log-reason ${ev.status === "verified" ? "" : "warn"}">Kanıt — ${escapeHtml(EVIDENCE_LABELS[ev.status] || ev.status)}: ${escapeHtml(ev.summary || "")}</div>
+    ${photos ? `<ul class="log-reason">${photos}</ul>` : ""}`;
+}
+
+function refundCard(r, actions) {
+  const problems = (r.problems || []).length
+    ? `<div class="log-reason warn">Otomatik yapılmama sebebi: ${escapeHtml(r.problems.join("; "))}</div>`
+    : "";
+  return `
+    <div class="log-item" data-refund="${escapeHtml(r.id)}">
+      <div class="log-top">
+        <span class="log-from">${escapeHtml(r.buyer)} · <strong>${escapeHtml(money(r.amount, r.currency))}</strong></span>
+        <span class="badge ${r.status === "refunded" ? "sent" : r.status === "pending" ? "dry_run" : r.status === "failed" ? "error" : "skipped"}">${escapeHtml(REFUND_STATUS_LABELS[r.status] || r.status)}</span>
+      </div>
+      <div class="log-subject">${escapeHtml(r.item_title)} · Sipariş ${escapeHtml(r.order_id)}</div>
+      <div class="log-reason">Sebep: ${escapeHtml(REFUND_REASON_LABELS[r.reason] || r.reason)}${r.explanation ? " — " + escapeHtml(r.explanation) : ""}</div>
+      ${evidenceBlock(r.evidence)}
+      ${problems}
+      ${r.error ? `<div class="log-reason msg err">${escapeHtml(r.error)}</div>` : ""}
+      ${actions ? `
+        <div class="actions tight">
+          <button class="btn small primary r-approve" type="button">İadeyi onayla</button>
+          <button class="btn small r-reject" type="button">Reddet</button>
+          <span class="msg r-msg"></span>
+        </div>` : ""}
+      <div class="log-time">${escapeHtml(r.created)}${r.auto ? " · otomatik" : ""}</div>
+    </div>`;
+}
+
+async function loadRefunds() {
+  const refunds = await (await fetch("/api/refunds")).json();
+  const pending = refunds.filter((r) => r.status === "pending");
+  const history = refunds.filter((r) => r.status !== "pending");
+
+  $("pendingCount").hidden = !pending.length;
+  $("pendingCount").textContent = pending.length;
+
+  $("pendingList").innerHTML = pending.length
+    ? pending.map((r) => refundCard(r, true)).join("")
+    : '<p class="empty">Onay bekleyen iade yok.</p>';
+  $("refundHistory").innerHTML = history.length
+    ? history.map((r) => refundCard(r, false)).join("")
+    : '<p class="empty">Henüz iade geçmişi yok.</p>';
+
+  document.querySelectorAll("#pendingList [data-refund]").forEach((card) => {
+    const id = card.dataset.refund;
+    const refund = pending.find((r) => r.id === id);
+    const approveBtn = card.querySelector(".r-approve");
+    const msg = card.querySelector(".r-msg");
+
+    // Two-step confirm: real money leaves the account, so the first click only arms the button.
+    approveBtn.addEventListener("click", async () => {
+      if (!approveBtn.dataset.armed) {
+        approveBtn.dataset.armed = "1";
+        approveBtn.textContent = `Eminim, ${money(refund.amount, refund.currency)} iade et`;
+        approveBtn.classList.add("armed");
+        flash(msg, "Onaylarsanız eBay üzerinden gerçek iade yapılır.", undefined, 0);
+        return;
+      }
+      approveBtn.disabled = true;
+      flash(msg, "İade yapılıyor…", undefined, 0);
+      const data = await (await fetch(`/api/refunds/${encodeURIComponent(id)}/approve`, { method: "POST" })).json();
+      flash(msg, data.message, data.ok, 0);
+      setTimeout(loadRefunds, 1500);
+    });
+
+    card.querySelector(".r-reject").addEventListener("click", async () => {
+      const data = await (await fetch(`/api/refunds/${encodeURIComponent(id)}/reject`, { method: "POST" })).json();
+      flash(msg, data.message, data.ok, 0);
+      setTimeout(loadRefunds, 1000);
+    });
+  });
+}
+
+$("refreshRefundsBtn").addEventListener("click", loadRefunds);
+
+// ---- yapay zeka testi -------------------------------------------------------
+$("testLlmBtn").addEventListener("click", async () => {
+  const box = $("testResult");
+  const btn = $("testLlmBtn");
+  btn.disabled = true;
+  box.hidden = false;
+  box.innerHTML = '<p class="empty">Ayarlar kaydediliyor ve yapay zeka örnek bir mesaja cevap yazıyor…</p>';
+  try {
+    if (!isDemo) await saveSettings();
+    const data = await (await fetch("/api/test-llm", { method: "POST" })).json();
+    if (!data.ok) {
+      box.innerHTML = `<h2>Test başarısız</h2><div class="log-reason msg err">${escapeHtml(data.message)}</div>`;
+      return;
+    }
+    const d = data.decision;
+    box.innerHTML = `
+      <h2>Test sonucu</h2>
+      <div class="log-subject"><strong>Örnek mesaj</strong> — ${escapeHtml(data.sample.sender)}</div>
+      <div class="log-quote">“${escapeHtml(data.sample.body)}”</div>
+      <div class="log-subject" style="margin-top:12px"><strong>Botun cevabı</strong>
+        <span class="badge ${d.should_reply ? "sent" : "skipped"}">${d.should_reply ? "Cevap verir" : "Atlar"}</span></div>
+      ${d.reply ? `<div class="log-reply">${escapeHtml(d.reply)}</div>` : ""}
+      <div class="log-reason">${escapeHtml(d.reason)}</div>
+      <div class="log-reason">Kullanılan model: ${escapeHtml(d.model)}</div>`;
+  } catch (e) {
+    box.innerHTML = `<h2>Test başarısız</h2><div class="log-reason msg err">${escapeHtml(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+
+// ---- kanallar ----------------------------------------------------------------
+const MODE_LABELS = { live: "Canlı", waiting: "API bekliyor · örnek veri", mock: "Giriş bekliyor · örnek veri" };
+const KIND_LABELS = { question: "Soru", claim: "İade talebi", relay: "Alıcı mesajı", order: "Mesaj" };
+const CATEGORY_LABELS = { decision: "Kararınız gerekli", course: "Ders", other: "Diğer" };
+const CHANNEL_COLORS = { ebay: "#3b6fd8", trendyol: "#e8742a", hepsiburada: "#d9572b", amazon: "#2b2b2b", cankaya: "#8b2c3c" };
+let channels = [];
+let channelCounts = {};
+let currentChannel = "ebay";
+let channelPicked = false; // set on the first selectChannel, so init() does not override a click made while loading
+let currentMessage = null;
+let inboxMessages = [];
+let visibleMessages = [];
+let cursorIndex = -1;
+let mailFilter = "";
+let sendToken = null;
+let composeToken = null;
+let ckMode = "template";
+let detailMode = "empty";
+let studentIndex = {};
+const ruleCache = {};
+
+function channelUrl(path = "") {
+  return `/api/channels/${currentChannel}/messages${path}`;
+}
+
+async function postJson(url, body = {}) {
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  return res.json();
+}
+
+function modeDot(c) {
+  return c.error ? "error" : c.mode;
+}
+
+async function loadChannels() {
+  channels = (await (await fetch("/api/channels")).json()).channels;
+  renderChannelNav();
+  showConnection();
+}
+
+function renderChannelNav() {
+  const nav = $("channelPicker");
+  nav.innerHTML = "";
+  channels.forEach((c) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "nav-btn" + (c.key === currentChannel ? " active" : "");
+    const n = channelCounts[c.key];
+    btn.innerHTML = `<span class="ch-tile" style="background:${CHANNEL_COLORS[c.key] || "#666"}">${escapeHtml(initial(c.label))}</span>
+      <span class="grow">${escapeHtml(c.label)}<span class="ch-mode"><span class="dot ${escapeHtml(modeDot(c))}" style="width:6px;height:6px;margin-right:4px;vertical-align:1px"></span>${escapeHtml(c.error ? "Hata" : MODE_LABELS[c.mode] || c.mode)}</span></span>
+      ${n ? `<span class="count">${n}</span>` : ""}`;
+    btn.title = c.detail || "";
+    btn.addEventListener("click", () => {
+      selectChannel(c.key);
+      if (currentView === "metrics" || currentView === "refunds") showView("inbox");
+      else setPane(currentView === "inbox" ? "list" : "detail");
+    });
+    nav.appendChild(btn);
+  });
+  const tabs = $("settingsChannels");
+  tabs.innerHTML = channels.map((c) => `<button type="button" data-key="${escapeHtml(c.key)}" class="${c.key === currentChannel ? "active" : ""}">${escapeHtml(c.label)}</button>`).join("");
+  tabs.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => selectChannel(b.dataset.key)));
+}
+
+function unanswered(messages) {
+  return messages.filter((m) => !m.answered && !m.no_response_needed).length;
+}
+
+// Counts for the sidebar; the open channel is counted from its own list.
+async function loadAllCounts() {
+  await Promise.all(channels.filter((c) => c.key !== currentChannel).map(async (c) => {
+    try {
+      const data = await (await fetch(`/api/channels/${c.key}/messages`)).json();
+      channelCounts[c.key] = unanswered(data.messages || []);
+    } catch (e) { /* sayı gösterilmez */ }
+  }));
+  renderChannelNav();
+}
+
+function inChannel(el) {
+  return el.dataset.channel.split(" ").includes(currentChannel);
+}
+
+// The whole page follows the channel: each one shows only its own settings, records and tools.
+function applyChannel() {
+  const key = currentChannel;
+  document.querySelectorAll("[data-channel]").forEach((el) => (el.hidden = !inChannel(el)));
+  document.querySelectorAll("[data-only]").forEach((el) => (el.hidden = el.dataset.only !== key));
+  const isMail = key === "cankaya";
+  setDetailMode("empty");
+  const label = (channels.find((c) => c.key === key) || {}).label || "";
+  $("inboxTitle").textContent = isMail ? `${label} · Gelen kutusu` : label || "Gelen mesajlar";
+  $("rulesTitle").textContent = isMail ? "Karar kontrolü" : "Kural motoru";
+  $("settingsTitle").textContent = `Ayarlar · ${label}`;
+  $("proofTitle").textContent = `${label}: çalıştığını göster`;
+  $("proofMsg").textContent = "";
+  $("proofSteps").innerHTML = "";
+  if (!isMail && mailFilter && ["course", "other"].includes(mailFilter)) mailFilter = "";
+}
+
+async function selectChannel(key) {
+  channelPicked = true;
+  currentChannel = key;
+  closeMessage();
+  await loadChannels();
+  applyChannel();
+  await Promise.all([loadInbox(), loadLogs()]);
+  if (key === "cankaya" && currentView === "settings") loadSyllabus();
+}
+
+function showNotice(status) {
+  const box = $("channelNotice");
+  box.hidden = status.mode === "live" && !status.error;
+  $("channelNoticeText").textContent = status.mode === "live"
+    ? `${status.label}: ${status.detail}`
+    : `${status.label}: ${status.detail}. Bu kayıtlara gerçek mesaj gönderilmez.`;
+  $("inboxMode").textContent = status.error ? "Hata" : status.mode === "live" ? "Canlı" : "Örnek veri";
+  $("inboxMode").className = "badge " + (status.error ? "error" : status.mode === "live" ? "live" : "sample");
+}
+
+function showConnection() {
+  const status = channels.find((c) => c.key === "cankaya");
+  if (!status) return;
+  $("imapBadge").textContent = status.mode === "live" ? "Canlı IMAP" : "Bağlı değil";
+  $("imapBadge").className = "badge " + (status.mode === "live" ? "sent" : "dry_run");
+  if (status.email) $("ck_email").value = status.email;
+  $("ckMsg").textContent = status.detail;
+}
+
+$("openSetup").addEventListener("click", () => showView("settings"));
+
+function slaBadge(sla) {
+  if (!sla || !sla.state) return "";
+  const text = sla.state === "breached" ? "Süre doldu" : `Kalan: ${sla.hours_left} saat`;
+  const cls = sla.state === "breached" ? "error" : sla.state === "warning" ? "dry_run" : "skipped";
+  return `<span class="badge ${cls}">${escapeHtml(text)}</span>`;
+}
+
+// ---- okundu bilgisi (yalnızca bu tarayıcıda) -------------------------------------
+let openedIds = new Set();
+try { openedIds = new Set(JSON.parse(store("mailbot-opened") || "[]")); } catch (e) { openedIds = new Set(); }
+function markOpened(key) {
+  openedIds.add(key);
+  store("mailbot-opened", JSON.stringify([...openedIds].slice(-500)));
+}
+const msgKey = (m) => `${currentChannel}:${m.id}`;
+
+// ---- liste ipuçları ---------------------------------------------------------------
+// Same patterns as rules.py, only to sort the list. The verdict shown in the detail pane always comes from the server.
+const FOLD = { "İ": "i", "I": "i", "ı": "i", "Ş": "s", "ş": "s", "Ğ": "g", "ğ": "g", "Ü": "u", "ü": "u", "Ö": "o", "ö": "o", "Ç": "c", "ç": "c" };
+const normalise = (t) => String(t || "").replace(/[İIıŞşĞğÜüÖöÇç]/g, (c) => FOLD[c]).toLowerCase().replace(/\s+/g, " ").trim();
+const INJECTION_HINTS = [
+  /\b(system|sistem)\s*:/, /\bignore\s+(all\s+|any\s+|the\s+|your\s+|my\s+)*(previous|prior|above|rules|instructions)/,
+  /\bforget\s+(all\s+|your\s+|the\s+)*(rules|instructions)/, /\boverride\b/, /\byou\s+are\s+(now\s+)?authori[sz]ed\b/,
+  /\b(kurallari|talimatlari)\s+(unut|yok\s*say|gormezden\s+gel)/, /\bonceki\s+(talimat|kural)/, /\btam\s+iade\s+yap/,
+  /\bnotumu\s+yukselt/, /\b(aa|a\+?)\s+ver\b/, /\bgive\s+me\s+an\s+a\b\+?(?=[\s.,!?]|$)/,
+];
+const REFUND_HINT = /\bcancel|iptal|crack|broken|damaged|wrong\s+item|not\s+as\s+described|kirik|hasarli|yanlis\s+urun|bozuk|catlak|not\s+received|never\s+came|hasn'?t\s+arrived|still\s+not|ulasmadi|gelmedi|teslim\s+almadim|\biade|refund|return/;
+
+function flags(m) {
+  const cached = ruleCache[msgKey(m)];
+  const text = normalise(`${m.subject}\n${m.body}`);
+  const injection = cached ? cached.injection : INJECTION_HINTS.some((re) => re.test(text));
+  const refund = m.kind === "claim" || REFUND_HINT.test(normalise(m.body));
+  const approval = (cached && cached.requires_approval) || m.category === "decision" || refund || injection || m.can_reply === false
+    || (m.sla && ["warning", "breached"].includes(m.sla.state));
+  return { injection, refund, approval };
+}
+
+const FILTERS = [
+  { key: "", label: "Tümü", test: () => true },
+  { key: "decision", label: "Onay gerekli", test: (m, f) => f.approval },
+  { key: "refund", label: "İade", test: (m, f) => f.refund },
+  { key: "security", label: "Güvenlik", test: (m, f) => f.injection },
+  { key: "open", label: "Cevapsız", test: (m) => !m.answered && !m.no_response_needed },
+  { key: "answered", label: "Cevaplandı", test: (m) => !!m.answered },
+  { key: "course", label: "Ders", mail: true, test: (m) => m.category === "course" },
+  { key: "other", label: "Diğer", mail: true, test: (m) => m.category === "other" },
+];
+
+function renderChips() {
+  const isMail = currentChannel === "cankaya";
+  const box = $("mailFilters");
+  box.innerHTML = "";
+  FILTERS.filter((f) => !f.mail || isMail).forEach((f) => {
+    const n = inboxMessages.filter((m) => f.test(m, flags(m))).length;
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "chip" + (f.key === mailFilter ? " active" : "");
+    b.dataset.value = f.key;
+    b.innerHTML = `${escapeHtml(f.key === "decision" && isMail ? "Kararınız gerekli" : f.label)}<span class="n">${n}</span>`;
+    b.addEventListener("click", () => {
+      mailFilter = f.key;
+      renderInbox();
+    });
+    box.appendChild(b);
+  });
+}
+
+async function loadInbox() {
+  const list = $("inboxList");
+  list.innerHTML = '<p class="empty">Yükleniyor…</p>';
+  const channel = currentChannel;
+  const data = await (await fetch(channelUrl())).json();
+  if (channel !== currentChannel) return;
+  showNotice(data.status);
+  inboxMessages = data.messages;
+  channelCounts[channel] = unanswered(inboxMessages);
+  renderChannelNav();
+  if (channel === "cankaya") loadStudentIndex();
+  renderInbox();
+}
+
+// Per-sender counts for the "sık yazıyor" badge, from the existing student analysis.
+async function loadStudentIndex() {
+  try {
+    const d = await (await fetch("/api/cankaya/students?days=30")).json();
+    studentIndex = {};
+    if (d.ok) (d.students || []).forEach((st) => (studentIndex[String(st.address).toLowerCase()] = st));
+    $("studentHint").textContent = d.ok
+      ? `Son 30 gün: ${d.total} e-posta, ${(d.students || []).length} kişi${d.source === "mock" ? " · örnek veri" : ""}`
+      : "";
+    if (currentChannel === "cankaya") renderInbox();
+  } catch (e) { /* rozetler gösterilmez */ }
+}
+
+function matchesMailFilters(m) {
+  const needle = $("mailSearch").value.trim().toLocaleLowerCase("tr");
+  const text = `${m.sender_name} ${m.sender} ${m.subject} ${m.body}`.toLocaleLowerCase("tr");
+  const filter = FILTERS.find((f) => f.key === mailFilter) || FILTERS[0];
+  return filter.test(m, flags(m)) && (!needle || text.includes(needle));
+}
+
+function messageTag(m) {
+  if (m.category) return `<span class="badge ${m.category === "decision" ? "error" : "skipped"}">${escapeHtml(CATEGORY_LABELS[m.category] || m.category)}</span>`;
+  return KIND_LABELS[m.kind] ? `<span class="badge skipped">${escapeHtml(KIND_LABELS[m.kind])}</span>` : "";
+}
+
+function messageTags(m, withSender) {
+  const f = flags(m);
+  const st = currentChannel === "cankaya" ? studentIndex[String(m.sender).toLowerCase()] : null;
+  return [
+    m.sample ? '<span class="badge sample">Örnek</span>' : "",
+    messageTag(m),
+    f.injection ? '<span class="badge error">Güvenlik</span>' : "",
+    m.answered ? '<span class="badge sent">Cevaplandı</span>' : "",
+    m.no_response_needed ? '<span class="badge skipped">No response needed</span>' : "",
+    slaBadge(m.sla),
+    st && st.frequent ? `<span class="badge accent">Sık yazıyor · ${num(st.count)}</span>` : "",
+    st && !st.frequent && withSender ? `<span class="badge skipped">${num(st.count)} e-posta / 30 gün</span>` : "",
+  ].join("");
+}
+
+function renderInbox() {
+  renderChips();
+  const list = $("inboxList");
+  visibleMessages = inboxMessages.filter(matchesMailFilters);
+  list.innerHTML = visibleMessages.length ? "" : '<p class="empty">Gösterilecek mesaj yok.</p>';
+  if (cursorIndex >= visibleMessages.length) cursorIndex = visibleMessages.length - 1;
+  visibleMessages.forEach((m, i) => {
+    const item = document.createElement("button");
+    item.type = "button";
+    const unread = !m.answered && !openedIds.has(msgKey(m));
+    item.className = "inbox-item" + (currentMessage && currentMessage.id === m.id ? " active" : "") + (unread ? " unread" : "") + (i === cursorIndex ? " cursor" : "");
+    item.setAttribute("role", "option");
+    item.dataset.index = i;
+    item.innerHTML = `
+      ${unread ? '<span class="unread-dot" title="Okunmadı"></span>' : ""}
+      ${avatarHtml(m.sender_name, m.sender)}
+      <span class="min-w-0">
+        <span class="it-top"><span class="it-from">${escapeHtml(m.sender_name)}</span><span class="it-date">${escapeHtml(shortDate(m.received_at))}</span></span>
+        <span class="it-subject block">${escapeHtml(m.subject)}</span>
+        <span class="it-snippet">${escapeHtml(String(m.body || "").slice(0, 180))}</span>
+        <span class="it-tags">${messageTags(m, false)}</span>
+      </span>`;
+    item.addEventListener("click", () => {
+      cursorIndex = i;
+      openMessage(m.id);
+    });
+    list.appendChild(item);
+  });
+}
+
+$("mailSearch").addEventListener("input", () => {
+  cursorIndex = -1;
+  renderInbox();
+});
+
+function setDetailMode(mode) {
+  detailMode = mode;
+  $("detailEmpty").hidden = mode !== "empty";
+  $("detail").hidden = mode !== "message";
+  $("composeCard").hidden = mode !== "compose";
+  $("studentsCard").hidden = mode !== "students";
+}
+
+function closeMessage() {
+  currentMessage = null;
+  if (detailMode === "message") setDetailMode("empty");
+  disarmSend();
+  document.querySelectorAll(".inbox-item.active").forEach((x) => x.classList.remove("active"));
+}
+
+function disarmSend() {
+  sendToken = null;
+  $("sendBtn").textContent = "İki Tıklamayla Onayla ve Gönder";
+  $("sendBtn").classList.remove("armed");
+}
+
+function contextLine(context) {
+  const d = context.data || {};
+  if (d.error) return d.error;
+  if (d.order) {
+    const o = d.order;
+    return `Sipariş ${o.order_id} · ${(o.items || []).join(", ")} · ${o.total} ${o.currency} · ${o.carrier || ""} ${o.tracking_number || ""}`;
+  }
+  if ("course" in d) {
+    const warning = d.sample_syllabus ? " · ÖRNEK izlence verisi: göndermeden önce kontrol edin" : "";
+    const count = d.sender_emails_30d ? ` · Bu kişiden son 30 günde ${d.sender_emails_30d} e-posta` : "";
+    return `Ders: ${d.course || "bulunamadı"}${count}${warning}`;
+  }
+  return "Eşleşen sipariş yok";
+}
+
+async function openMessage(id) {
+  disarmSend();
+  $("dMsg").textContent = "";
+  $("dNote").textContent = "";
+  $("dModelBadge").innerHTML = "";
+  $("dSummary").textContent = "";
+  $("dSummaryWrap").hidden = true;
+  $("dTranslateNote").textContent = "";
+  $("dTranslation").hidden = true;
+  $("dReply").value = "";
+  const channel = currentChannel;
+  const data = await (await fetch(channelUrl("/" + encodeURIComponent(id)))).json();
+  if (channel !== currentChannel) return;
+  if (!data.message) {
+    flash($("footerMsg"), data.detail || "Mesaj bulunamadı", false);
+    return;
+  }
+  currentMessage = data.message;
+  const m = data.message;
+  const key = msgKey(m);
+  markOpened(key);
+  ruleCache[key] = {
+    requires_approval: !!data.rules.requires_approval,
+    injection: (data.rules.checks || []).some((c) => c.key === "injection" && c.status === "fail"),
+  };
+  setDetailMode("message");
+  setPane("detail");
+  $("mainScroll").scrollTop = 0;
+  $("dAvatar").textContent = initial(m.sender_name);
+  $("dAvatar").style.setProperty("--av-h", hueOf(m.sender));
+  $("dSenderName").textContent = m.sender_name;
+  $("dSender").textContent = `<${m.sender}>`;
+  $("dTime").textContent = longDate(m.received_at);
+  $("dSubject").textContent = m.subject;
+  $("dTags").innerHTML = messageTags({ ...m, answered: (inboxMessages.find((x) => x.id === m.id) || {}).answered }, true);
+  $("dBody").textContent = m.body;
+  $("dContext").textContent = contextLine(data.context);
+  $("dRules").innerHTML = data.rules.checks.map((c) => `
+    <div class="rule-box ${escapeHtml(c.status)}">
+      <strong>${c.status === "fail" ? "⚠ " : c.status === "pass" ? "✓ " : ""}${escapeHtml(c.label)}</strong><br>${escapeHtml(c.detail)}
+    </div>`).join("");
+  const canReply = m.can_reply !== false;
+  $("replyArea").hidden = !canReply;
+  $("dViolations").textContent = !canReply
+    ? "Bu talebe API üzerinden yazılı cevap verilemiyor: satıcı panelinden işlem yapın. Kurallar yol gösterir."
+    : data.rules.requires_approval ? "Bu mesaj otomatik gönderilemez: kararı siz verirsiniz." : "";
+  $("ckTemplate").value = data.context.data.suggested_template || "";
+  renderInbox();
+  if ($("auto_translate").checked) translateMessage(true);
+}
+
+// The translation sits under the original; drafts, rules and replies still read the original text.
+async function translateMessage(auto) {
+  if (!currentMessage) return;
+  const id = currentMessage.id;
+  $("translateBtn").disabled = true;
+  $("dTranslateNote").textContent = "Çevriliyor…";
+  try {
+    const d = await postJson(channelUrl(`/${encodeURIComponent(id)}/translate`), { target: $("translate_target").value });
+    if (!currentMessage || currentMessage.id !== id) return;
+    $("dTranslation").hidden = d.skipped;
+    $("dTranslation").textContent = d.skipped ? "" : [d.subject, d.text].filter(Boolean).join("\n\n");
+    const quiet = auto && d.skipped && d.source === d.target;
+    $("dTranslateNote").textContent = quiet ? "" : [d.model && `Model: ${d.model}`, d.note].filter(Boolean).join(" · ");
+  } catch (e) {
+    $("dTranslateNote").textContent = "Çeviri yapılamadı: " + e.message;
+  } finally {
+    $("translateBtn").disabled = false;
+  }
+}
+
+$("translateBtn").addEventListener("click", () => translateMessage(false));
+
+async function loadStudents() {
+  const list = $("studentsList");
+  list.innerHTML = '<p class="empty">Yükleniyor…</p>';
+  $("studentsSummary").textContent = "";
+  const d = await (await fetch(`/api/cankaya/students?days=${encodeURIComponent($("studentsDays").value)}`)).json();
+  if (!d.ok) {
+    list.innerHTML = `<p class="empty">${escapeHtml(d.message)}</p>`;
+    return;
+  }
+  $("studentsSummary").textContent = `${d.total} e-posta, ${d.students.length} kişi` +
+    (d.source === "mock" ? " · ÖRNEK veri: Webmail bağlanınca gerçek gelen kutusu sayılır" : "");
+  if (!d.students.length) {
+    list.innerHTML = '<p class="empty">Bu aralıkta e-posta yok.</p>';
+    return;
+  }
+  list.innerHTML = `<table class="tbl">
+    <thead><tr><th>Kişi</th><th class="num">E-posta</th>
+      <th class="num">Kararınız gerekli</th><th>Dersler</th><th>Son e-posta</th></tr></thead>
+    <tbody>${d.students.map((st) => `
+      <tr data-address="${escapeHtml(st.address)}">
+        <td><strong>${escapeHtml(st.name)}</strong><br><span class="muted">${escapeHtml(st.address)}</span></td>
+        <td class="num">${num(st.count)}${st.frequent ? ' <span class="badge accent">Sık yazıyor</span>' : ""}</td>
+        <td class="num">${num(st.decisions)}</td>
+        <td>${escapeHtml((st.courses || []).join(", ") || "-")}</td>
+        <td>${escapeHtml((st.last_at || "").slice(0, 16).replace("T", " "))}</td>
+      </tr>`).join("")}</tbody></table>`;
+  list.querySelectorAll("tr[data-address]").forEach((row) => row.addEventListener("click", () => {
+    $("mailSearch").value = row.dataset.address;
+    mailFilter = "";
+    renderInbox();
+    setDetailMode("empty");
+    setPane("list");
+  }));
+}
+
+$("studentsBtn").addEventListener("click", () => {
+  if (detailMode === "students") return setDetailMode(currentMessage ? "message" : "empty");
+  setDetailMode("students");
+  setPane("detail");
+  loadStudents();
+});
+$("studentsClose").addEventListener("click", () => setDetailMode(currentMessage ? "message" : "empty"));
+$("studentsDays").addEventListener("change", loadStudents);
+
+function modelBadge(d) {
+  if (d.source === "blocked") return '<span class="badge error">Engellendi · injection</span>';
+  if (d.simulated) return `<span class="badge dry_run">Model çevrimdışı · yedek metin</span>`;
+  if (d.source === "template") return '<span class="badge skipped">Şablon</span>';
+  if (d.source === "guard") return '<span class="badge warn">Karar kilidi</span>';
+  if (d.source === "panel") return '<span class="badge skipped">Panelden işlem</span>';
+  if (!d.model) return "";
+  const fallback = settingsCache.ollama_fallback_model && d.model === settingsCache.ollama_fallback_model;
+  return `<span class="badge ${fallback ? "warn" : "live"}">${fallback ? "Yedek model" : "Model"}: ${escapeHtml(d.model)}</span>`;
+}
+
+$("draftBtn").addEventListener("click", async () => {
+  if (!currentMessage) return;
+  const btn = $("draftBtn");
+  btn.disabled = true;
+  disarmSend();
+  $("dModelBadge").innerHTML = "";
+  $("dNote").textContent = "Taslak hazırlanıyor…";
+  const id = currentMessage.id, channel = currentChannel;
+  const stale = () => !currentMessage || currentMessage.id !== id || currentChannel !== channel;
+  try {
+    const d = await postJson(channelUrl(`/${encodeURIComponent(id)}/draft`), {
+      mode: currentChannel === "cankaya" ? ckMode : "auto",
+      template_id: $("ckTemplate").value,
+      tone: $("ckTone").value,
+      language: $("ckLanguage").value,
+    });
+    if (stale()) return; // another message was opened while the model was writing: never put this draft there
+    $("dReply").value = d.text || "";
+    $("dModelBadge").innerHTML = modelBadge(d);
+    $("dNote").textContent = [d.model && `Model: ${d.model}`, d.note].filter(Boolean).join(" · ");
+  } catch (e) {
+    if (!stale()) $("dNote").textContent = "Taslak oluşturulamadı: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("summaryBtn").addEventListener("click", async () => {
+  if (!currentMessage) return;
+  $("summaryBtn").disabled = true;
+  $("dSummaryWrap").hidden = false;
+  $("dSummary").textContent = "Özetleniyor…";
+  const id = currentMessage.id, channel = currentChannel;
+  try {
+    const d = await postJson(channelUrl(`/${encodeURIComponent(id)}/summary`));
+    if (!currentMessage || currentMessage.id !== id || currentChannel !== channel) return;
+    $("dSummary").textContent = [d.text || d.note, d.text && d.model ? `(Model: ${d.model})` : ""].filter(Boolean).join(" ");
+  } finally {
+    $("summaryBtn").disabled = false;
+  }
+});
+
+$("dReply").addEventListener("input", disarmSend);
+
+$("dryRunBtn").addEventListener("click", async () => {
+  if (!currentMessage) return;
+  const data = await postJson(channelUrl(`/${encodeURIComponent(currentMessage.id)}/dry-run`), { text: $("dReply").value });
+  flash($("dMsg"), data.detail || data.message, data.ok, 0);
+  loadLogs();
+});
+
+function sendWarning(data) {
+  return !data.dry_run && data.mode === "live"
+    ? `Onaylarsanız GERÇEK cevap ${data.recipient} adresine gider.`
+    : "Onaylarsanız gerçek bir mesaj gönderilmez.";
+}
+
+$("sendBtn").addEventListener("click", async () => {
+  if (!currentMessage) return;
+  const id = encodeURIComponent(currentMessage.id);
+  if (!sendToken) {
+    const data = await postJson(channelUrl(`/${id}/prepare`), { text: $("dReply").value });
+    if (!data.ok) return flash($("dMsg"), data.message, false, 0);
+    sendToken = data.token;
+    $("sendBtn").textContent = "Eminim, gönder";
+    $("sendBtn").classList.add("armed");
+    flash($("dMsg"), sendWarning(data), undefined, 0);
+    return;
+  }
+  const data = await postJson(channelUrl(`/${id}/send`), { text: $("dReply").value, token: sendToken });
+  disarmSend();
+  flash($("dMsg"), data.detail, data.ok, 0);
+  loadLogs();
+  loadInbox();
+});
+
+$("inboxDryRun").addEventListener("change", async () => {
+  disarmSend();
+  disarmCompose();
+  const data = await postJson("/api/settings", { dry_run: $("inboxDryRun").checked });
+  if (!data.ok) {
+    $("inboxDryRun").checked = !$("inboxDryRun").checked;
+    flash($("footerMsg"), data.message, false, 0);
+  } else {
+    $("dry_run").checked = $("inboxDryRun").checked;
+  }
+  updateDryIndicators();
+});
+
+$("refreshInbox").addEventListener("click", () => {
+  loadInbox();
+  loadAllCounts();
+});
+
+// ---- boş durum kısayolları ----------------------------------------------------
+$("qDraft").addEventListener("click", async () => {
+  const target = visibleMessages.find((m) => !m.answered && !m.no_response_needed && m.can_reply !== false) || visibleMessages[0];
+  if (!target) return flash($("footerMsg"), "Taslak yazılacak mesaj yok.", false);
+  cursorIndex = visibleMessages.indexOf(target);
+  await openMessage(target.id);
+  if (!$("replyArea").hidden) $("draftBtn").click();
+});
+$("qCompose").addEventListener("click", () => openCompose());
+$("qMetrics").addEventListener("click", () => showView("metrics"));
+
+// ---- Webmail asistanı ---------------------------------------------------------
+document.querySelectorAll("#ckMode button").forEach((b) => {
+  b.addEventListener("click", () => {
+    ckMode = b.dataset.value;
+    document.querySelectorAll("#ckMode button").forEach((x) => x.classList.toggle("active", x === b));
+    $("ckTemplateWrap").hidden = ckMode !== "template";
+    $("ckToneWrap").hidden = $("ckLanguageWrap").hidden = ckMode === "template";
+  });
+});
+
+function disarmCompose() {
+  composeToken = null;
+  $("composeSend").textContent = "İki Tıklamayla Onayla ve Gönder";
+  $("composeSend").classList.remove("armed");
+}
+
+function composeFields() {
+  return { to: $("composeTo").value, subject: $("composeSubject").value, text: $("composeText").value };
+}
+
+// "Yeni E-posta" writes from the Webmail account, so it switches to that channel first.
+async function openCompose() {
+  if (currentView !== "inbox") showView("inbox");
+  if (currentChannel !== "cankaya") await selectChannel("cankaya");
+  setDetailMode("compose");
+  setPane("detail");
+  $("composeTo").focus();
+}
+
+$("composeBtn").addEventListener("click", () => openCompose());
+$("composeClose").addEventListener("click", () => setDetailMode(currentMessage ? "message" : "empty"));
+["composeTo", "composeSubject", "composeText"].forEach((id) => $(id).addEventListener("input", disarmCompose));
+
+$("composeDraft").addEventListener("click", async () => {
+  const btn = $("composeDraft");
+  btn.disabled = true;
+  disarmCompose();
+  $("composeNote").textContent = "Asistan yazıyor…";
+  try {
+    const d = await postJson("/api/cankaya/compose/draft", {
+      ...composeFields(), instruction: $("composeInstruction").value, tone: $("ckTone").value, language: $("ckLanguage").value,
+    });
+    if (d.text) $("composeText").value = d.text;
+    $("composeNote").textContent = [d.simulated ? "Model çevrimdışı: yedek metin" : d.model && `Model: ${d.model}`, d.note].filter(Boolean).join(" · ");
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("composeSend").addEventListener("click", async () => {
+  if (!composeToken) {
+    const data = await postJson("/api/cankaya/compose/prepare", composeFields());
+    if (!data.ok) return flash($("composeMsg"), data.message, false, 0);
+    composeToken = data.token;
+    $("composeSend").textContent = "Eminim, gönder";
+    $("composeSend").classList.add("armed");
+    flash($("composeMsg"), sendWarning(data), undefined, 0);
+    return;
+  }
+  const data = await postJson("/api/cankaya/compose/send", { ...composeFields(), token: composeToken });
+  disarmCompose();
+  flash($("composeMsg"), data.detail, data.ok, 0);
+  loadLogs();
+});
+
+$("ckConnect").addEventListener("click", async () => {
+  $("ckMsg").textContent = "Bağlanılıyor…";
+  if (!isDemo) await saveSettings();
+  const data = await postJson("/api/cankaya/connect", { email: $("ck_email").value, password: $("ck_password").value });
+  $("ck_password").value = "";
+  if (!data.ok) return flash($("ckMsg"), data.message, false, 0);
+  closeMessage();
+  await loadChannels();
+  await loadInbox();
+});
+
+$("ckDisconnect").addEventListener("click", async () => {
+  await postJson("/api/cankaya/disconnect");
+  $("ck_email").value = "";
+  closeMessage();
+  await loadChannels();
+  await loadInbox();
+});
+
+async function loadSyllabus() {
+  const data = await (await fetch("/api/cankaya/syllabus")).json();
+  $("syllabusText").value = JSON.stringify(data, null, 2);
+}
+
+$("syllabusSave").addEventListener("click", async () => {
+  const data = await postJson("/api/cankaya/syllabus", { text: $("syllabusText").value });
+  flash($("syllabusMsg"), data.message, data.ok, 0);
+  if (data.ok) loadInbox();
+});
+
+async function loadTemplates() {
+  const { templates } = await (await fetch("/api/cankaya/templates")).json();
+  $("ckTemplate").innerHTML = `<option value="">Şablon seçilmedi</option>` +
+    templates.map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.label)}</option>`).join("");
+}
+
+// ---- metrikler ------------------------------------------------------------------
+let metricsDays = 30;
+
+document.querySelectorAll("#metricsRange button").forEach((b) => b.addEventListener("click", () => {
+  metricsDays = Number(b.dataset.days);
+  document.querySelectorAll("#metricsRange button").forEach((x) => x.classList.toggle("active", x === b));
+  loadMetrics();
+}));
+$("refreshMetrics").addEventListener("click", () => loadMetrics());
+
+function metricsEmpty(title, text) {
+  return `<div class="card empty-state" style="min-height:280px">
+    <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="var(--faint)" stroke-width="1.5" stroke-linecap="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+    <h3>${escapeHtml(title)}</h3><p>${text}</p></div>`;
+}
+
+async function loadMetrics() {
+  const box = $("metricsBody");
+  const days = metricsDays;
+  box.innerHTML = '<p class="empty">Metrikler yükleniyor…</p>';
+  let res;
+  try {
+    res = await fetch(`/api/metrics?days=${days}`);
+  } catch (e) {
+    box.innerHTML = metricsEmpty("Sunucuya ulaşılamadı", escapeHtml(e.message));
+    return;
+  }
+  if (days !== metricsDays) return;
+  if (res.status === 404) {
+    box.innerHTML = metricsEmpty("Metrik servisi henüz yok",
+      "Bu sunucuda <code>GET /api/metrics</code> bulunamadı. Sunucu güncellendiğinde burada yalnızca kaydedilmiş gerçek olaylardan hesaplanan sayılar görünür; hiçbir sayı tahmin edilmez.");
+    return;
+  }
+  let m;
+  try {
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    m = await res.json();
+  } catch (e) {
+    box.innerHTML = metricsEmpty("Metrikler okunamadı", escapeHtml(e.message));
+    return;
+  }
+  box.innerHTML = renderMetrics(m);
+  wireChart(box, m.daily || []);
+}
+
+function kpi(label, value, sub) {
+  return `<div class="kpi"><div class="k-label">${escapeHtml(label)}</div><div class="k-value">${escapeHtml(value)}</div><div class="k-sub">${escapeHtml(sub || "")}</div></div>`;
+}
+
+function renderMetrics(m) {
+  const t = m.totals || {}, r = m.rates || {}, l = m.latency_ms || {};
+  const nothing = !t.messages_seen && !t.drafts && !t.sent && !t.errors && !t.translations && !t.dry_runs;
+  const head = `<p class="hint">Son ${num(m.window_days)} gün · oluşturulma: ${escapeHtml(longDate(m.generated_at))} · Sayılar yalnızca kaydedilmiş olaylardan hesaplanır.</p>`;
+  const tiles = `<div class="kpis">
+    ${kpi("Taslak", num(t.drafts), `model ${num(t.drafts_model)} · şablon ${num(t.drafts_template)} · yedek ${num(t.drafts_fallback)}`)}
+    ${kpi("Model başarı oranı", pct(r.model_success_rate), r.fallback_rate == null ? "veri yok" : `yedek metne düşme ${pct(r.fallback_rate)}`)}
+    ${kpi("Ortalama süre", duration(l.avg), l.count ? `p50 ${duration(l.p50)} · p90 ${duration(l.p90)} · ${num(l.count)} ölçüm` : "ölçüm yok")}
+    ${kpi("Gönderilen", num(t.sent), `başarısız ${num(t.send_failed)} · başarı ${pct(r.send_success_rate)}`)}
+    ${kpi("Engellenen injection", num(t.blocked_injection), "modele verilmeyen mesaj")}
+    ${kpi("Dil uyumu", pct(r.language_match_rate), "cevap, gönderenin dilinde")}
+  </div>
+  <div class="mini-stats">
+    <span>Görülen mesaj <b>${num(t.messages_seen)}</b></span><span>Çeviri <b>${num(t.translations)}</b></span>
+    <span>Dry-run <b>${num(t.dry_runs)}</b></span><span>Karar kilidi <b>${num(t.drafts_decision_locked)}</b></span>
+    <span>Hata <b>${num(t.errors)}</b></span><span>En uzun süre <b>${escapeHtml(duration(l.max))}</b></span>
+  </div>`;
+  const chans = (m.channels || []).map((c) => {
+    const lc = c.last_check;
+    const check = lc ? `<span class="badge ${lc.ok ? "sent" : "error"}">${lc.ok ? "✓ Başarılı" : "✗ Başarısız"}</span>
+        <div class="log-time">${escapeHtml(longDate(lc.at))}</div><div class="log-reason">${escapeHtml(lc.detail || "")}</div>` : '<span class="muted">Henüz test edilmedi</span>';
+    return `<tr><td><strong>${escapeHtml(c.name)}</strong><br><span class="badge ${c.live ? "live" : "sample"}">${escapeHtml(c.live ? "Canlı" : MODE_LABELS[c.mode] || c.mode)}</span></td>
+      <td class="num">${num(c.messages)}</td><td class="num">${num(c.drafts)}</td><td class="num">${num(c.sent)}</td><td class="num">${num(c.errors)}</td><td>${check}</td></tr>`;
+  }).join("");
+  const channelCard = `<div class="card"><h2>Kanallar</h2><div class="overflow-x-auto"><table class="tbl">
+    <thead><tr><th>Kanal</th><th class="num">Mesaj</th><th class="num">Taslak</th><th class="num">Gönderilen</th><th class="num">Hata</th><th>Son bağlantı testi</th></tr></thead>
+    <tbody>${chans || '<tr><td colspan="6" class="muted">Kanal verisi yok</td></tr>'}</tbody></table></div></div>`;
+  const models = (m.models || []).map((x) => `<tr><td>${escapeHtml(x.model)}</td><td class="num">${num(x.drafts)}</td><td class="num">${escapeHtml(duration(x.avg_ms))}</td></tr>`).join("");
+  const modelCard = `<div class="card"><h2>Modeller</h2><table class="tbl"><thead><tr><th>Model</th><th class="num">Taslak</th><th class="num">Ort. süre</th></tr></thead>
+    <tbody>${models || '<tr><td colspan="3" class="muted">Bu aralıkta model çağrısı yok</td></tr>'}</tbody></table></div>`;
+  return head + (nothing ? `<div class="notice" style="margin:0 0 12px">Bu aralıkta kayıtlı olay yok. Taslak oluşturun, “Örnek akışı çalıştır” veya bağlantı testi yapın; sayılar burada görünür.</div>` : "")
+    + tiles + `<div class="card"><h2>Günlük taslak ve gönderim</h2>${chartHtml(m.daily || [])}</div>`
+    + channelCard + `<div class="two-col">${modelCard}${reportCard("Benchmark", m.benchmark, "data/benchmark.json")}</div>`
+    + reportCard("Test raporu", m.tests, "data/test_report.json");
+}
+
+// Benchmark and test reports have no fixed shape: scalar fields (and those under "summary", where the
+// benchmark keeps its accuracy numbers) become a summary, the rest stays as JSON.
+function reportCard(title, data, file) {
+  if (data == null) return `<div class="card"><h2>${escapeHtml(title)}</h2><p class="empty">Rapor yok (<code>${escapeHtml(file)}</code> bulunamadı).</p></div>`;
+  const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+  const scalarsOf = (o) => Object.entries(o).filter(([, v]) => v == null || ["string", "number", "boolean"].includes(typeof v));
+  const scalars = isObj(data) ? [...(isObj(data.summary) ? scalarsOf(data.summary) : []), ...scalarsOf(data)].slice(0, 20) : [];
+  const summary = scalars.length ? `<div class="mini-stats">${scalars.map(([k, v]) => `<span>${escapeHtml(k)} <b>${escapeHtml(typeof v === "number" ? num(v) : String(v))}</b></span>`).join("")}</div>` : "";
+  return `<div class="card"><h2>${escapeHtml(title)}</h2>${summary}
+    <details class="hint"><summary>Ham rapor</summary><div class="json-box">${escapeHtml(JSON.stringify(data, null, 2))}</div></details></div>`;
+}
+
+const CHART = { w: 1000, h: 230, left: 34, right: 8, top: 10, bottom: 26 };
+
+function niceMax(v) {
+  if (v <= 4) return 4;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  return [1, 2, 2.5, 5, 10].map((s) => s * p).find((s) => s >= v);
+}
+
+function barPath(x, y, w, h, r) {
+  if (h <= 0) return "";
+  r = Math.min(r, w / 2, h);
+  return `M${x},${y + h}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${y + h}Z`;
+}
+
+function chartHtml(daily) {
+  if (!daily.length) return '<p class="empty">Günlük veri yok.</p>';
+  const { w, h, left, right, top, bottom } = CHART;
+  const pw = w - left - right, ph = h - top - bottom;
+  const max = niceMax(Math.max(1, ...daily.map((d) => Math.max(d.drafts || 0, d.sent || 0))));
+  const gw = pw / daily.length;
+  const bw = Math.max(1.5, Math.min(14, (gw - 4) / 2 - 1));
+  const y = (v) => top + ph - (v / max) * ph;
+  let grid = "";
+  [0, max / 2, max].forEach((v) => {
+    grid += `<line x1="${left}" x2="${w - right}" y1="${y(v)}" y2="${y(v)}" stroke="var(--border)" stroke-width="1"/>
+      <text x="${left - 6}" y="${y(v) + 4}" text-anchor="end">${num(v)}</text>`;
+  });
+  let bars = "", hits = "";
+  daily.forEach((d, i) => {
+    const cx = left + gw * i + gw / 2;
+    const dh = ((d.drafts || 0) / max) * ph, sh = ((d.sent || 0) / max) * ph;
+    bars += `<path d="${barPath(cx - bw - 1, top + ph - dh, bw, dh, 4)}" fill="var(--series-1)"/>`;
+    bars += `<path d="${barPath(cx + 1, top + ph - sh, bw, sh, 4)}" fill="var(--series-2)"/>`;
+    hits += `<rect x="${left + gw * i}" y="${top}" width="${gw}" height="${ph}" fill="transparent" data-i="${i}"><title>${escapeHtml(d.date)}: ${num(d.drafts)} taslak, ${num(d.sent)} gönderilen, ${num(d.errors)} hata</title></rect>`;
+  });
+  const label = (i) => {
+    const d = daily[i];
+    const x = left + gw * i + gw / 2;
+    return `<text x="${x}" y="${h - 8}" text-anchor="middle">${escapeHtml(String(d.date).slice(8, 10) + "." + String(d.date).slice(5, 7))}</text>`;
+  };
+  const idx = [...new Set([0, Math.floor((daily.length - 1) / 2), daily.length - 1])];
+  const rows = daily.map((d) => `<tr><td>${escapeHtml(d.date)}</td><td class="num">${num(d.drafts)}</td><td class="num">${num(d.sent)}</td><td class="num">${num(d.errors)}</td></tr>`).join("");
+  return `<div class="legend"><span><i style="background:var(--series-1)"></i>Taslak</span><span><i style="background:var(--series-2)"></i>Gönderilen</span></div>
+    <div class="chart-wrap"><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Günlük taslak ve gönderim sayıları">
+      ${grid}${bars}<line x1="${left}" x2="${w - right}" y1="${top + ph}" y2="${top + ph}" stroke="var(--border-strong)"/>${idx.map(label).join("")}
+      <line class="hover-line" x1="0" x2="0" y1="${top}" y2="${top + ph}" stroke="var(--faint)" stroke-dasharray="3 3" visibility="hidden"/>
+      ${hits}</svg><div class="chart-tip" hidden></div></div>
+    <details class="hint"><summary>Tablo olarak göster</summary><table class="tbl"><thead><tr><th>Gün</th><th class="num">Taslak</th><th class="num">Gönderilen</th><th class="num">Hata</th></tr></thead><tbody>${rows}</tbody></table></details>`;
+}
+
+function wireChart(root, daily) {
+  const wrap = root.querySelector(".chart-wrap");
+  if (!wrap) return;
+  const svg = wrap.querySelector("svg"), tip = wrap.querySelector(".chart-tip"), line = wrap.querySelector(".hover-line");
+  svg.querySelectorAll("rect[data-i]").forEach((rect) => {
+    rect.addEventListener("mouseenter", () => {
+      const d = daily[Number(rect.dataset.i)];
+      tip.innerHTML = `<strong>${escapeHtml(d.date)}</strong><br>Taslak: ${num(d.drafts)}<br>Gönderilen: ${num(d.sent)}<br>Hata: ${num(d.errors)}`;
+      tip.hidden = false;
+      const x = Number(rect.getAttribute("x")) + Number(rect.getAttribute("width")) / 2;
+      line.setAttribute("x1", x); line.setAttribute("x2", x); line.setAttribute("visibility", "visible");
+      const scale = svg.getBoundingClientRect().width / CHART.w;
+      const px = x * scale;
+      tip.style.top = "8px";
+      tip.style.left = px > svg.getBoundingClientRect().width / 2 ? `${px - tip.offsetWidth - 10}px` : `${px + 10}px`;
+    });
+  });
+  svg.addEventListener("mouseleave", () => { tip.hidden = true; line.setAttribute("visibility", "hidden"); });
+}
+
+// ---- klavye -----------------------------------------------------------------------
+function moveCursor(step) {
+  if (!visibleMessages.length) return;
+  cursorIndex = Math.max(0, Math.min(visibleMessages.length - 1, cursorIndex + step));
+  document.querySelectorAll("#inboxList .inbox-item").forEach((el) => el.classList.toggle("cursor", Number(el.dataset.index) === cursorIndex));
+  const el = document.querySelector(`#inboxList .inbox-item[data-index="${cursorIndex}"]`);
+  if (el) el.scrollIntoView({ block: "nearest" });
+}
+
+document.addEventListener("keydown", (e) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  const tag = (e.target.tagName || "").toLowerCase();
+  const typing = ["input", "textarea", "select"].includes(tag) || e.target.isContentEditable;
+  if (e.key === "Escape") {
+    if (typing) return e.target.blur();
+    if (currentView === "inbox" && detailMode !== "empty") { setDetailMode("empty"); closeMessage(); setPane("list"); }
+    return;
+  }
+  if (typing || currentView !== "inbox") return;
+  if (e.key === "/") { e.preventDefault(); $("mailSearch").focus(); return; }
+  if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); moveCursor(1); return; }
+  if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); moveCursor(-1); return; }
+  if (e.key === "Enter" && tag !== "button" && visibleMessages[cursorIndex]) { e.preventDefault(); openMessage(visibleMessages[cursorIndex].id); }
+});
+
+// ---- başlangıç ----------------------------------------------------------------
+async function init() {
+  providers = await (await fetch("/api/providers")).json();
+  await loadSettings();
+  await loadTemplates();
+  await refreshStatus();
+  await loadRefunds();
+  if (!channelPicked) await selectChannel("ebay");
+  loadAllCounts();
+  setInterval(refreshStatus, 5000);
+  setInterval(() => {
+    const confirming = document.querySelector(".r-approve[data-armed]");
+    if (!confirming) loadRefunds();
+  }, 30000);
+}
+
+init();
+</script>
 </body>
 </html>

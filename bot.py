@@ -8,8 +8,9 @@ from email.header import decode_header
 from email.mime.text import MIMEText
 from email.utils import make_msgid, parseaddr
 
+import metrics
 from ebay import EbayProcessor, missing_ebay_config
-from llm import generate_reply, missing_config
+from llm import PARSE_FAILED, generate_reply, missing_config
 
 
 class EmailBot:
@@ -21,6 +22,7 @@ class EmailBot:
         # "Check now" and the background loop must never process the same messages concurrently.
         self._check_lock = threading.Lock()
         self._status = {"running": False, "last_check": None, "last_error": None}
+        self.channels = []  # adapters with automatic replies; app.py fills this in
 
     # ---- status -----------------------------------------------------
     def get_status(self):
@@ -35,6 +37,8 @@ class EmailBot:
     def _config_error(self, settings):
         if settings.get("source") == "ebay":
             error = missing_ebay_config(settings)
+            if any(a.live and settings.get(f"{a.key}_auto_reply") for a in self.channels):
+                error = None
         elif not settings.get("email") or not settings.get("app_password"):
             error = "Önce e-posta adresini ve uygulama şifresini kaydedin."
         else:
@@ -138,9 +142,12 @@ class EmailBot:
         with self._check_lock:
             settings = self.storage.get_settings()
             self._set_status(last_check=time.strftime("%Y-%m-%d %H:%M:%S"))
-            if settings.get("source") == "ebay":
-                return EbayProcessor(self.storage, settings).check()
-            return self._check_imap(settings)
+            processed = sum(adapter.process_new() for adapter in self.channels)
+            if settings.get("source") != "ebay":
+                return processed + self._check_imap(settings)
+            if not missing_ebay_config(settings):
+                processed += EbayProcessor(self.storage, settings).check()
+            return processed
 
     def _check_imap(self, settings):
         seen_ids = self.storage.get_seen_ids()
@@ -193,9 +200,11 @@ class EmailBot:
             self.storage.add_seen_id(message_id)
             return
 
+        started = time.perf_counter()
         try:
             decision = generate_reply(settings, from_addr, subject, body[:6000])
         except Exception as e:
+            metrics.record("error", channel="mail", ok=False, detail=f"LLM hatası: {type(e).__name__}")
             self.storage.add_log({
                 "from": from_addr, "subject": subject, "snippet": body[:200],
                 "reply_text": "", "status": "error", "reason": f"LLM hatası: {e}",
@@ -203,6 +212,12 @@ class EmailBot:
             return
 
         model_used = decision.get("model", "")
+        ms = (time.perf_counter() - started) * 1000
+        if decision.get("should_reply") and (decision.get("reply") or "").strip():
+            metrics.record_draft("mail", {"source": "llm", "text": decision["reply"], "model": model_used}, ms, route="auto")
+        else:  # "no reply needed" or unparseable model output is not a written draft
+            metrics.record("decision", channel="mail", reply=False, model=model_used, ms=int(ms),
+                           parse_failed=decision.get("reason") == PARSE_FAILED)
 
         if not decision.get("should_reply"):
             self.storage.add_log({
@@ -216,6 +231,7 @@ class EmailBot:
         reply_text = (decision.get("reply") or "").strip()
 
         if settings.get("dry_run"):
+            metrics.record_send("mail", "dry_run", True, route="auto")
             self.storage.add_log({
                 "from": from_addr, "subject": subject, "snippet": body[:200],
                 "reply_text": reply_text, "status": "dry_run", "model": model_used,
@@ -226,11 +242,13 @@ class EmailBot:
 
         try:
             self._send_reply(settings, msg, from_addr, subject, reply_text)
+            metrics.record_send("mail", "sent", True, route="auto")
             self.storage.add_log({
                 "from": from_addr, "subject": subject, "snippet": body[:200],
                 "reply_text": reply_text, "status": "sent", "reason": "", "model": model_used,
             })
         except Exception as e:
+            metrics.record_send("mail", "failed", False, route="auto")
             self.storage.add_log({
                 "from": from_addr, "subject": subject, "snippet": body[:200],
                 "reply_text": reply_text, "status": "error", "reason": f"Gönderim hatası: {e}",
