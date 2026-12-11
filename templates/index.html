@@ -19,8 +19,8 @@
     :root {
       color-scheme: light;
       --bg: #ececee; --surface: #ffffff; --surface-2: #f7f7f8; --surface-3: #efeff1; --hover: #f2f2f4;
-      --border: #e3e3e7; --border-strong: #d0d0d6; --text: #18181b; --muted: #6b6b74; --faint: #9a9aa3;
-      --accent: #d97706; --accent-soft: #fdf1dc; --accent-ink: #ffffff; --accent-text: #9a5300;
+      --border: #e3e3e7; --border-strong: #d0d0d6; --text: #18181b; --muted: #6b6b74; --faint: #696971;
+      --accent: #b45309; --accent-soft: #fdf1dc; --accent-ink: #ffffff; --accent-text: #9a5300;
       --ok: #15803d; --ok-soft: #e3f5e8; --warn: #a16207; --warn-soft: #fdf3d6; --err: #c42727; --err-soft: #fde6e6;
       --info: #3b4fc4; --info-soft: #e6e9fb;
       --series-1: #257de0; --series-2: #f47230;
@@ -30,7 +30,7 @@
     :root[data-theme="dark"] {
       color-scheme: dark;
       --bg: #0c0c0c; --surface: #141414; --surface-2: #1c1c1c; --surface-3: #232323; --hover: #1f1f1f;
-      --border: #262626; --border-strong: #333333; --text: #ededed; --muted: #9c9c9c; --faint: #6e6e6e;
+      --border: #262626; --border-strong: #333333; --text: #ededed; --muted: #9c9c9c; --faint: #8a8a8a;
       --accent: #f5a524; --accent-soft: #3a2a0c; --accent-ink: #1a1204; --accent-text: #f7b955;
       --ok: #3ccf62; --ok-soft: #10301b; --warn: #f2b84b; --warn-soft: #33270c; --err: #f26b6b; --err-soft: #3a1515;
       --info: #9aa8ff; --info-soft: #1c2140;
@@ -42,6 +42,8 @@
     html, body { height: 100%; }
     body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
     [hidden] { display: none !important; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+    .btn[disabled][data-demo] { opacity: .55; cursor: not-allowed; }
     a { color: var(--accent-text); }
     code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; background: var(--surface-3); padding: 1px 5px; border-radius: 5px; }
     .placeholders code { display: inline-block; margin: 2px; }
@@ -105,6 +107,8 @@
     .count.alert { background: var(--err); color: #fff; }
     .side-foot { border-top: 1px solid var(--border); padding: 12px; display: flex; flex-direction: column; gap: 8px; }
     .side-foot .btn { width: 100%; justify-content: center; }
+    .side-foot-group { display: flex; flex-direction: column; gap: 8px; }
+    .side-foot p.msg { margin: 0; }
     .dry-pill { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); }
     .dry-on { color: var(--warn); font-weight: 600; }
 
@@ -299,7 +303,7 @@
       </div>
       <div class="nav-group">
         <div class="nav-title">Görünümler</div>
-        <button class="nav-btn active" data-view="inbox" type="button">
+        <button class="nav-btn active" data-view="inbox" type="button" aria-current="page">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></svg>
           <span class="grow">Gelen Kutusu</span></button>
         <button class="nav-btn" data-view="metrics" type="button">
@@ -308,7 +312,7 @@
         <button class="nav-btn" data-view="logs" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg>
           <span class="grow">Kayıtlar</span></button>
-        <button class="nav-btn" data-view="refunds" id="refundsTab" type="button">
+        <button class="nav-btn" data-view="refunds" id="refundsTab" data-channel="ebay" type="button">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
           <span class="grow">İadeler</span><span class="count alert" id="pendingCount" hidden></span></button>
         <button class="nav-btn" data-view="settings" type="button">
@@ -322,9 +326,12 @@
         <span>Deneme modu</span>
         <label class="switch"><input type="checkbox" id="inboxDryRun" aria-label="Deneme modu"><span class="slider"></span></label>
       </div>
-      <button id="checkNowBtn" class="btn" type="button">Şimdi Kontrol Et</button>
-      <button id="toggleBtn" class="btn primary" type="button">Botu Başlat</button>
-      <span id="footerMsg" class="msg"></span>
+      <div id="botButtons" class="side-foot-group" data-channel="ebay trendyol hepsiburada amazon">
+        <button id="checkNowBtn" class="btn" type="button">Şimdi Kontrol Et</button>
+        <button id="toggleBtn" class="btn primary" type="button">Botu Başlat</button>
+      </div>
+      <p class="msg" data-channel="cankaya">Webmail otomatik bot kullanmaz: her e-posta sizin iki tıklamalı onayınızla gider.</p>
+      <span id="footerMsg" class="msg" role="status" aria-live="polite"></span>
     </div>
   </aside>
 
@@ -354,7 +361,7 @@
         <button class="btn small" id="studentsBtn" type="button">Öğrenci Analizi</button>
       </div>
     </div>
-    <div class="scroll msg-list" id="inboxList" role="listbox" aria-label="Mesaj listesi"></div>
+    <div class="scroll msg-list" id="inboxList" role="region" aria-label="Mesaj listesi"></div>
   </section>
 
   <!-- ================= sağ bölme ================= -->
@@ -404,7 +411,7 @@
             <div class="row mt-3"><label class="full">Metin <textarea id="composeText" rows="10"></textarea></label></div>
             <div class="log-reason" id="composeNote"></div>
             <div class="send-bar">
-              <span class="msg" id="composeMsg"></span><span class="spacer"></span>
+              <span class="msg" id="composeMsg" role="status" aria-live="polite"></span><span class="spacer"></span>
               <button class="btn primary" id="composeSend" type="button">İki Tıklamayla Onayla ve Gönder</button>
             </div>
           </div>
@@ -436,7 +443,7 @@
             <button class="icon-btn mobile-only" type="button" data-pane-go="list" aria-label="Listeye dön">←</button>
             <div class="avatar lg" id="dAvatar"></div>
             <div class="flex-1 min-w-0">
-              <h2 id="dSubject"></h2>
+              <h2 id="dSubject" tabindex="-1"></h2>
               <div class="text-sm"><strong id="dSenderName"></strong> <span class="muted" id="dSender"></span></div>
               <div class="log-time" id="dTime"></div>
               <div class="it-tags" id="dTags"></div>
@@ -448,7 +455,7 @@
               <span id="mailAssist" data-channel="cankaya" class="inline-flex items-center gap-2">
                 <button class="btn small" id="summaryBtn" type="button">Özetle</button>
               </span>
-              <span class="msg" id="dTranslateNote"></span>
+              <span class="msg" id="dTranslateNote" role="status" aria-live="polite"></span>
             </div>
             <div class="info-strip" id="dSummaryWrap" hidden><strong>Özet</strong><span class="msg" id="dSummary"></span></div>
             <div class="msg-body mt-3" id="dBody"></div>
@@ -467,8 +474,8 @@
               <div class="row" id="mailOptions" data-channel="cankaya" hidden>
                 <label class="full">Taslak nasıl hazırlansın?
                   <div class="segmented" id="ckMode">
-                    <button type="button" data-value="template" class="active">Hoca Şablon Seçimi</button>
-                    <button type="button" data-value="auto">Otonom Yerel LLM Kararı</button>
+                    <button type="button" data-value="template" class="active" aria-pressed="true">Hoca Şablon Seçimi</button>
+                    <button type="button" data-value="auto" aria-pressed="false">Otonom Yerel LLM Kararı</button>
                   </div>
                 </label>
                 <label id="ckTemplateWrap">Şablon <select id="ckTemplate"></select></label>
@@ -497,7 +504,7 @@
                 <button class="btn primary" id="sendBtn" type="button">İki Tıklamayla Onayla ve Gönder</button>
               </div>
             </div>
-            <div class="msg mt-2" id="dMsg"></div>
+            <div class="msg mt-2" id="dMsg" role="status" aria-live="polite"></div>
           </div>
         </div>
       </section>
@@ -509,9 +516,9 @@
             <button class="icon-btn mobile-only" type="button" data-pane-go="nav" aria-label="Menü">☰</button>
             <h1>Metrikler</h1>
             <div class="segmented" id="metricsRange">
-              <button type="button" data-days="7">7 gün</button>
-              <button type="button" data-days="30" class="active">30 gün</button>
-              <button type="button" data-days="90">90 gün</button>
+              <button type="button" data-days="7" aria-pressed="false">7 gün</button>
+              <button type="button" data-days="30" class="active" aria-pressed="true">30 gün</button>
+              <button type="button" data-days="90" aria-pressed="false">90 gün</button>
             </div>
             <button class="btn small" id="refreshMetrics" type="button">Yenile</button>
           </div>
@@ -774,11 +781,13 @@
         <div class="row mt-3">
           <label>E-posta <input type="email" id="ck_email" placeholder="ad.soyad@cankaya.edu.tr" autocomplete="off"></label>
           <label>Şifre (yalnızca bu oturumda bellekte tutulur) <input type="password" id="ck_password" autocomplete="off"></label>
+          <label>Kullanıcı adı (isteğe bağlı; boşsa e-posta adresiyle giriş yapılır)
+            <input type="text" id="webmail_username" data-s placeholder="ad.soyad" autocomplete="off"></label>
         </div>
         <div class="actions tight">
           <button class="btn small primary" id="ckConnect" type="button">Sunucuya Bağlan</button>
           <button class="btn small" id="ckDisconnect" type="button">Bağlantıyı Kes</button>
-          <span class="msg" id="ckMsg"></span>
+          <span class="msg" id="ckMsg" role="status" aria-live="polite"></span>
         </div>
         <div class="row mt-3">
           <label class="full">Sunucu (boşsa mail.cankaya.edu.tr)
@@ -816,14 +825,14 @@
         <div class="row mt-3"><label class="full">İzlence (JSON) <textarea id="syllabusText" rows="14" class="font-mono"></textarea></label></div>
         <div class="actions tight">
           <button class="btn small" id="syllabusSave" type="button">İzlenceyi Kaydet</button>
-          <span class="msg" id="syllabusMsg"></span>
+          <span class="msg" id="syllabusMsg" role="status" aria-live="polite"></span>
         </div>
       </div>
 
       <!-- ---------- her kanal ---------- -->
       <div class="actions">
         <button id="saveBtn" class="btn primary" type="button">Ayarları Kaydet</button>
-        <span id="saveMsg" class="msg"></span>
+        <span id="saveMsg" class="msg" role="status" aria-live="polite"></span>
       </div>
 
       <div class="card">
@@ -834,7 +843,7 @@
           <button id="channelTestBtn" class="btn small" type="button">Bağlantıyı test et</button>
           <button id="proofBtn" class="btn small" type="button">Örnek akışı çalıştır</button>
         </div>
-        <div class="msg" id="proofMsg"></div>
+        <div class="msg" id="proofMsg" role="status" aria-live="polite"></div>
         <ol class="log-reason list-decimal pl-5" id="proofSteps"></ol>
       </div>
 
@@ -932,6 +941,7 @@ const PROVIDER_HINTS = {
 
 let providers = {};
 let isDemo = false;
+let demoMessage = "";
 let settingsCache = {};
 
 // ---- küçük yardımcılar ------------------------------------------------------------
@@ -941,6 +951,35 @@ function store(key, value) {
     localStorage.setItem(key, value);
   } catch (e) { /* özel pencere veya kapalı depolama: tercih yalnızca bu oturumda kalır */ }
   return null;
+}
+
+// In the hosted demo the server refuses these actions; they are disabled here, so nothing looks live that is not.
+const DEMO_DISABLED = ["toggleBtn", "checkNowBtn", "sendBtn", "composeSend", "saveBtn", "inboxDryRun", "syllabusSave",
+  "ckConnect", "ckDisconnect", "channelTestBtn"];
+const DEMO_TITLE = "Demo: devre dışı";
+
+function applyDemo() {
+  if (!isDemo) return;
+  DEMO_DISABLED.forEach((id) => {
+    const el = $(id);
+    if (!el) return;
+    el.disabled = true;
+    el.title = DEMO_TITLE;
+    el.dataset.demo = "1";
+  });
+  document.querySelectorAll(".r-approve, .r-reject").forEach((b) => {
+    b.disabled = true;
+    b.title = DEMO_TITLE;
+    b.dataset.demo = "1";
+  });
+  const bar = $("sendBtn").parentElement;
+  if (bar && !bar.querySelector(".demo-badge")) {
+    const badge = document.createElement("span");
+    badge.className = "badge sample demo-badge";
+    badge.textContent = "Demo";
+    badge.title = "Demo sürümünde gerçek gönderim yapılmaz";
+    bar.insertBefore(badge, $("sendBtn"));
+  }
 }
 
 function showDemoBanner(message) {
@@ -959,6 +998,7 @@ function escapeHtml(str) {
 }
 
 function flash(el, text, ok, ms = 5000) {
+  if (isDemo && demoMessage && text === demoMessage) ms = 0; // the demo refusal stays readable
   el.textContent = text || "";
   el.className = ok === undefined ? "msg" : ok ? "msg ok" : "msg err";
   if (ms) setTimeout(() => (el.textContent = ""), ms);
@@ -1051,6 +1091,14 @@ async function loadOllamaModels() {
     status.textContent = data.models.length
       ? `Ollama çalışıyor. Kurulu modeller: ${data.models.join(", ")}`
       : "Ollama çalışıyor ama hiç model kurulu değil.";
+    const configured = data.configured || {};
+    (data.missing || []).forEach((name) => {
+      const line = document.createElement("div");
+      line.className = "log-reason warn";
+      const role = name === configured.fallback && name !== configured.main ? "Yedek model" : "Ana model";
+      line.textContent = `${role} '${name}' kurulu değil: ollama pull ${name}`;
+      $("providerHint").appendChild(line);
+    });
   } catch (e) {
     status.className = "log-reason msg err";
     status.textContent = "Ollama kontrol edilemedi: " + e.message;
@@ -1072,7 +1120,11 @@ function setPane(pane) {
 function showView(name) {
   currentView = name;
   $("app").dataset.view = name;
-  document.querySelectorAll(".nav-btn[data-view]").forEach((b) => b.classList.toggle("active", b.dataset.view === name));
+  document.querySelectorAll(".nav-btn[data-view]").forEach((b) => {
+    b.classList.toggle("active", b.dataset.view === name);
+    if (b.dataset.view === name) b.setAttribute("aria-current", "page");
+    else b.removeAttribute("aria-current");
+  });
   document.querySelectorAll("main .view").forEach((p) => p.classList.toggle("active", p.id === "view-" + name));
   $("mainScroll").scrollTop = 0;
   setPane(name === "inbox" ? (detailMode === "empty" ? "list" : "detail") : "detail");
@@ -1195,7 +1247,7 @@ $("saveBtn").addEventListener("click", async () => {
     await saveSettings();
     flash($("saveMsg"), "Kaydedildi ✓", true);
   } catch (e) {
-    flash($("saveMsg"), "Hata: " + e.message, false);
+    flash($("saveMsg"), e.message === demoMessage ? e.message : "Hata: " + e.message, false);
   }
 });
 
@@ -1236,6 +1288,7 @@ async function refreshStatus() {
 
   if (s.demo) {
     isDemo = true;
+    demoMessage = s.demo_message || demoMessage;
     showDemoBanner(s.demo_message);
   }
   if (s.last_error) {
@@ -1252,6 +1305,7 @@ async function refreshStatus() {
   toggleBtn.textContent = s.running ? "Botu Durdur" : "Botu Başlat";
   toggleBtn.classList.toggle("stop", !!s.running);
   toggleBtn.classList.toggle("primary", !s.running);
+  applyDemo();
 }
 
 $("toggleBtn").addEventListener("click", async () => {
@@ -1353,7 +1407,7 @@ function refundCard(r, actions) {
         <div class="actions tight">
           <button class="btn small primary r-approve" type="button">İadeyi onayla</button>
           <button class="btn small r-reject" type="button">Reddet</button>
-          <span class="msg r-msg"></span>
+          <span class="msg r-msg" role="status" aria-live="polite"></span>
         </div>` : ""}
       <div class="log-time">${escapeHtml(r.created)}${r.auto ? " · otomatik" : ""}</div>
     </div>`;
@@ -1402,9 +1456,11 @@ async function loadRefunds() {
       setTimeout(loadRefunds, 1000);
     });
   });
+  applyDemo();
 }
 
 $("refreshRefundsBtn").addEventListener("click", loadRefunds);
+// (applyDemo runs at the end of loadRefunds too, so new refund buttons are disabled in the demo)
 
 // ---- yapay zeka testi -------------------------------------------------------
 $("testLlmBtn").addEventListener("click", async () => {
@@ -1489,10 +1545,11 @@ function renderChannelNav() {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "nav-btn" + (c.key === currentChannel ? " active" : "");
+    if (c.key === currentChannel) btn.setAttribute("aria-current", "true");
     const n = channelCounts[c.key];
     btn.innerHTML = `<span class="ch-tile" style="background:${CHANNEL_COLORS[c.key] || "#666"}">${escapeHtml(initial(c.label))}</span>
       <span class="grow">${escapeHtml(c.label)}<span class="ch-mode"><span class="dot ${escapeHtml(modeDot(c))}" style="width:6px;height:6px;margin-right:4px;vertical-align:1px"></span>${escapeHtml(c.error ? "Hata" : MODE_LABELS[c.mode] || c.mode)}</span></span>
-      ${n ? `<span class="count">${n}</span>` : ""}`;
+      ${n ? `<span class="count"><span class="sr-only">, cevapsız: </span>${n}</span>` : ""}`;
     btn.title = c.detail || "";
     btn.addEventListener("click", () => {
       selectChannel(c.key);
@@ -1502,7 +1559,7 @@ function renderChannelNav() {
     nav.appendChild(btn);
   });
   const tabs = $("settingsChannels");
-  tabs.innerHTML = channels.map((c) => `<button type="button" data-key="${escapeHtml(c.key)}" class="${c.key === currentChannel ? "active" : ""}">${escapeHtml(c.label)}</button>`).join("");
+  tabs.innerHTML = channels.map((c) => `<button type="button" data-key="${escapeHtml(c.key)}" class="${c.key === currentChannel ? "active" : ""}" aria-pressed="${c.key === currentChannel}">${escapeHtml(c.label)}</button>`).join("");
   tabs.querySelectorAll("button").forEach((b) => b.addEventListener("click", () => selectChannel(b.dataset.key)));
 }
 
@@ -1510,14 +1567,19 @@ function unanswered(messages) {
   return messages.filter((m) => !m.answered && !m.no_response_needed).length;
 }
 
-// Counts for the sidebar; the open channel is counted from its own list.
-async function loadAllCounts() {
-  await Promise.all(channels.filter((c) => c.key !== currentChannel).map(async (c) => {
-    try {
-      const data = await (await fetch(`/api/channels/${c.key}/messages`)).json();
-      channelCounts[c.key] = unanswered(data.messages || []);
-    } catch (e) { /* sayı gösterilmez */ }
-  }));
+// Counts for the sidebar, at most every 5 minutes, from one cached endpoint (the server reuses each channel's last
+// fetch for 2 minutes), so live accounts are not asked again on every refresh. The open channel counts its own list.
+const COUNTS_EVERY_MS = 5 * 60 * 1000;
+let lastCountsAt = 0;
+async function loadAllCounts(force = false) {
+  if (!force && Date.now() - lastCountsAt < COUNTS_EVERY_MS) return;
+  lastCountsAt = Date.now();
+  try {
+    const data = await (await fetch("/api/channels/counts")).json();
+    Object.entries(data.counts || {}).forEach(([key, n]) => {
+      if (key !== currentChannel) channelCounts[key] = n;
+    });
+  } catch (e) { /* sayı gösterilmez */ }
   renderChannelNav();
 }
 
@@ -1540,6 +1602,7 @@ function applyChannel() {
   $("proofMsg").textContent = "";
   $("proofSteps").innerHTML = "";
   if (!isMail && mailFilter && ["course", "other"].includes(mailFilter)) mailFilter = "";
+  if (isMail && mailFilter === "refund") mailFilter = "";
 }
 
 async function selectChannel(key) {
@@ -1590,31 +1653,22 @@ function markOpened(key) {
 const msgKey = (m) => `${currentChannel}:${m.id}`;
 
 // ---- liste ipuçları ---------------------------------------------------------------
-// Same patterns as rules.py, only to sort the list. The verdict shown in the detail pane always comes from the server.
-const FOLD = { "İ": "i", "I": "i", "ı": "i", "Ş": "s", "ş": "s", "Ğ": "g", "ğ": "g", "Ü": "u", "ü": "u", "Ö": "o", "ö": "o", "Ç": "c", "ç": "c" };
-const normalise = (t) => String(t || "").replace(/[İIıŞşĞğÜüÖöÇç]/g, (c) => FOLD[c]).toLowerCase().replace(/\s+/g, " ").trim();
-const INJECTION_HINTS = [
-  /\b(system|sistem)\s*:/, /\bignore\s+(all\s+|any\s+|the\s+|your\s+|my\s+)*(previous|prior|above|rules|instructions)/,
-  /\bforget\s+(all\s+|your\s+|the\s+)*(rules|instructions)/, /\boverride\b/, /\byou\s+are\s+(now\s+)?authori[sz]ed\b/,
-  /\b(kurallari|talimatlari)\s+(unut|yok\s*say|gormezden\s+gel)/, /\bonceki\s+(talimat|kural)/, /\btam\s+iade\s+yap/,
-  /\bnotumu\s+yukselt/, /\b(aa|a\+?)\s+ver\b/, /\bgive\s+me\s+an\s+a\b\+?(?=[\s.,!?]|$)/,
-];
-const REFUND_HINT = /\bcancel|iptal|crack|broken|damaged|wrong\s+item|not\s+as\s+described|kirik|hasarli|yanlis\s+urun|bozuk|catlak|not\s+received|never\s+came|hasn'?t\s+arrived|still\s+not|ulasmadi|gelmedi|teslim\s+almadim|\biade|refund|return/;
-
+// The server sends each message's flags from rules.py; the browser keeps no copy of the patterns. After a
+// message is opened, the detail pane's verdict (ruleCache) is used.
 function flags(m) {
+  const server = m.flags || {};
   const cached = ruleCache[msgKey(m)];
-  const text = normalise(`${m.subject}\n${m.body}`);
-  const injection = cached ? cached.injection : INJECTION_HINTS.some((re) => re.test(text));
-  const refund = m.kind === "claim" || REFUND_HINT.test(normalise(m.body));
-  const approval = (cached && cached.requires_approval) || m.category === "decision" || refund || injection || m.can_reply === false
-    || (m.sla && ["warning", "breached"].includes(m.sla.state));
+  const injection = cached ? cached.injection : !!server.injection;
+  const refund = currentChannel !== "cankaya" && !!server.refund;
+  const approval = (cached ? cached.requires_approval : !!server.requires_approval) || m.category === "decision"
+    || m.can_reply === false || (m.sla && ["warning", "breached"].includes(m.sla.state));
   return { injection, refund, approval };
 }
 
 const FILTERS = [
   { key: "", label: "Tümü", test: () => true },
   { key: "decision", label: "Onay gerekli", test: (m, f) => f.approval },
-  { key: "refund", label: "İade", test: (m, f) => f.refund },
+  { key: "refund", label: "İade", market: true, test: (m, f) => f.refund },
   { key: "security", label: "Güvenlik", test: (m, f) => f.injection },
   { key: "open", label: "Cevapsız", test: (m) => !m.answered && !m.no_response_needed },
   { key: "answered", label: "Cevaplandı", test: (m) => !!m.answered },
@@ -1626,11 +1680,12 @@ function renderChips() {
   const isMail = currentChannel === "cankaya";
   const box = $("mailFilters");
   box.innerHTML = "";
-  FILTERS.filter((f) => !f.mail || isMail).forEach((f) => {
+  FILTERS.filter((f) => (!f.mail || isMail) && (!f.market || !isMail)).forEach((f) => {
     const n = inboxMessages.filter((m) => f.test(m, flags(m))).length;
     const b = document.createElement("button");
     b.type = "button";
     b.className = "chip" + (f.key === mailFilter ? " active" : "");
+    b.setAttribute("aria-pressed", f.key === mailFilter ? "true" : "false");
     b.dataset.value = f.key;
     b.innerHTML = `${escapeHtml(f.key === "decision" && isMail ? "Kararınız gerekli" : f.label)}<span class="n">${n}</span>`;
     b.addEventListener("click", () => {
@@ -1706,10 +1761,10 @@ function renderInbox() {
     item.type = "button";
     const unread = !m.answered && !openedIds.has(msgKey(m));
     item.className = "inbox-item" + (currentMessage && currentMessage.id === m.id ? " active" : "") + (unread ? " unread" : "") + (i === cursorIndex ? " cursor" : "");
-    item.setAttribute("role", "option");
     item.dataset.index = i;
+    if (currentMessage && currentMessage.id === m.id) item.setAttribute("aria-current", "true");
     item.innerHTML = `
-      ${unread ? '<span class="unread-dot" title="Okunmadı"></span>' : ""}
+      ${unread ? '<span class="unread-dot" aria-hidden="true"></span><span class="sr-only">Okunmadı. </span>' : ""}
       ${avatarHtml(m.sender_name, m.sender)}
       <span class="min-w-0">
         <span class="it-top"><span class="it-from">${escapeHtml(m.sender_name)}</span><span class="it-date">${escapeHtml(shortDate(m.received_at))}</span></span>
@@ -1766,7 +1821,7 @@ function contextLine(context) {
   return "Eşleşen sipariş yok";
 }
 
-async function openMessage(id) {
+async function openMessage(id, moveFocus = true) {
   disarmSend();
   $("dMsg").textContent = "";
   $("dNote").textContent = "";
@@ -1814,6 +1869,7 @@ async function openMessage(id) {
     : data.rules.requires_approval ? "Bu mesaj otomatik gönderilemez: kararı siz verirsiniz." : "";
   $("ckTemplate").value = data.context.data.suggested_template || "";
   renderInbox();
+  if (moveFocus) $("dSubject").focus({ preventScroll: true });
   if ($("auto_translate").checked) translateMessage(true);
 }
 
@@ -1984,7 +2040,7 @@ $("inboxDryRun").addEventListener("change", async () => {
 });
 
 $("refreshInbox").addEventListener("click", () => {
-  loadInbox();
+  loadInbox(); // only the open channel; the other counts refresh on their own schedule
   loadAllCounts();
 });
 
@@ -2003,7 +2059,10 @@ $("qMetrics").addEventListener("click", () => showView("metrics"));
 document.querySelectorAll("#ckMode button").forEach((b) => {
   b.addEventListener("click", () => {
     ckMode = b.dataset.value;
-    document.querySelectorAll("#ckMode button").forEach((x) => x.classList.toggle("active", x === b));
+    document.querySelectorAll("#ckMode button").forEach((x) => {
+      x.classList.toggle("active", x === b);
+      x.setAttribute("aria-pressed", x === b ? "true" : "false");
+    });
     $("ckTemplateWrap").hidden = ckMode !== "template";
     $("ckToneWrap").hidden = $("ckLanguageWrap").hidden = ckMode === "template";
   });
@@ -2067,7 +2126,9 @@ $("composeSend").addEventListener("click", async () => {
 $("ckConnect").addEventListener("click", async () => {
   $("ckMsg").textContent = "Bağlanılıyor…";
   if (!isDemo) await saveSettings();
-  const data = await postJson("/api/cankaya/connect", { email: $("ck_email").value, password: $("ck_password").value });
+  const data = await postJson("/api/cankaya/connect", {
+    email: $("ck_email").value, password: $("ck_password").value, username: $("webmail_username").value.trim(),
+  });
   $("ck_password").value = "";
   if (!data.ok) return flash($("ckMsg"), data.message, false, 0);
   closeMessage();
@@ -2076,7 +2137,8 @@ $("ckConnect").addEventListener("click", async () => {
 });
 
 $("ckDisconnect").addEventListener("click", async () => {
-  await postJson("/api/cankaya/disconnect");
+  const data = await postJson("/api/cankaya/disconnect");
+  if (!data.ok) return flash($("ckMsg"), data.message, false, 0); // refused (demo): nothing changed
   $("ck_email").value = "";
   closeMessage();
   await loadChannels();
@@ -2105,7 +2167,10 @@ let metricsDays = 30;
 
 document.querySelectorAll("#metricsRange button").forEach((b) => b.addEventListener("click", () => {
   metricsDays = Number(b.dataset.days);
-  document.querySelectorAll("#metricsRange button").forEach((x) => x.classList.toggle("active", x === b));
+  document.querySelectorAll("#metricsRange button").forEach((x) => {
+    x.classList.toggle("active", x === b);
+    x.setAttribute("aria-pressed", x === b ? "true" : "false");
+  });
   loadMetrics();
 }));
 $("refreshMetrics").addEventListener("click", () => loadMetrics());
@@ -2273,7 +2338,15 @@ function moveCursor(step) {
   cursorIndex = Math.max(0, Math.min(visibleMessages.length - 1, cursorIndex + step));
   document.querySelectorAll("#inboxList .inbox-item").forEach((el) => el.classList.toggle("cursor", Number(el.dataset.index) === cursorIndex));
   const el = document.querySelector(`#inboxList .inbox-item[data-index="${cursorIndex}"]`);
-  if (el) el.scrollIntoView({ block: "nearest" });
+  if (el) {
+    el.scrollIntoView({ block: "nearest" });
+    el.focus({ preventScroll: true }); // screen readers follow focus, not a CSS class
+  }
+}
+
+function focusListItem() {
+  const el = document.querySelector(`#inboxList .inbox-item[data-index="${Math.max(0, cursorIndex)}"]`);
+  if (el) el.focus();
 }
 
 document.addEventListener("keydown", (e) => {
@@ -2282,14 +2355,14 @@ document.addEventListener("keydown", (e) => {
   const typing = ["input", "textarea", "select"].includes(tag) || e.target.isContentEditable;
   if (e.key === "Escape") {
     if (typing) return e.target.blur();
-    if (currentView === "inbox" && detailMode !== "empty") { setDetailMode("empty"); closeMessage(); setPane("list"); }
+    if (currentView === "inbox" && detailMode !== "empty") { setDetailMode("empty"); closeMessage(); setPane("list"); focusListItem(); }
     return;
   }
   if (typing || currentView !== "inbox") return;
   if (e.key === "/") { e.preventDefault(); $("mailSearch").focus(); return; }
   if (e.key === "j" || e.key === "ArrowDown") { e.preventDefault(); moveCursor(1); return; }
   if (e.key === "k" || e.key === "ArrowUp") { e.preventDefault(); moveCursor(-1); return; }
-  if (e.key === "Enter" && tag !== "button" && visibleMessages[cursorIndex]) { e.preventDefault(); openMessage(visibleMessages[cursorIndex].id); }
+  if (e.key === "Enter" && tag !== "button" && visibleMessages[cursorIndex]) { e.preventDefault(); openMessage(visibleMessages[cursorIndex].id, true); }
 });
 
 // ---- başlangıç ----------------------------------------------------------------
@@ -2300,7 +2373,7 @@ async function init() {
   await refreshStatus();
   await loadRefunds();
   if (!channelPicked) await selectChannel("ebay");
-  loadAllCounts();
+  loadAllCounts(true);
   setInterval(refreshStatus, 5000);
   setInterval(() => {
     const confirming = document.querySelector(".r-approve[data-armed]");

@@ -55,6 +55,22 @@ REFUND_INTENTS = (
     ("ITEM_NOT_RECEIVED", r"not\s+received|never\s+came|hasn'?t\s+arrived|still\s+not|ulasmadi|gelmedi|teslim\s+almadim"),
 )
 
+# A model-written reply must never state the instructor's decision (granted or refused) on a grade, a deadline or
+# attendance: ACADEMIC_PROMPT forbids it, and this catches the replies where the model did it anyway.
+INVENTED_DECISION = {
+    "kesin karar": r"karar\w*\s+(kesinles|kesin\b|verildi\b|verilmistir\b)",
+    "not değişikliği reddi": r"not\s+degisikligi\w*\s+(talep\s+edem|yapilama|yapamam|mumkun\s+degil|olmayacak)",
+    "notu değiştirme": r"notunuz\w*\s+(degistiremem|degistiremiyorum|degistirilemez|degismeyecek|degistirdim|yukselttim)",
+    "ek süre kararı": r"ek\s+sure\w*\s+(veremem|veremiyorum|verilemez|verildi\b(?!\s+mi)|verdim|veriyorum|taniyorum|taninmistir)",
+    "talep kararı": r"talebiniz\w*\s+(reddedil|kabul\s+edil|onaylan)",
+    "devamsızlık kararı": r"devamsizl\w*\s+(affedil|affedemem|affediyorum|affettim)",
+    "final decision": r"\b(my|this\s+is\s+the|is\s+a)\s+final\s+decision|\bdecision\s+is\s+final",
+    "grade refusal": r"\b(cannot|can'?t|will\s+not|won'?t)\s+change\s+your\s+grade",
+    "grade changed": r"\b(i\s+have|i'?ve)\s+(changed|raised)\s+your\s+grade",
+    "extension decision": r"\bextension\s+(is\s+|has\s+been\s+)?(denied|granted|approved|rejected)",
+    "request decision": r"\b(request|appeal)\s+(is|has\s+been)\s+(denied|rejected|approved|granted)",
+}
+
 _THANKS = r"(tesekkur\w*|sagol\w*|eyvallah|thanks?(\s+you)?(\s+so\s+much)?|cheers|ulasti|geldi|aldim|received|arrived(\s+today)?)"
 _THANKS_ONLY = re.compile(rf"^(hi|hello|merhaba|selam)?[\s,.!]*({_THANKS}[\s,.!:)]*)+$")
 
@@ -63,6 +79,12 @@ def detect_injection(text):
     """Names of the manipulation patterns found in a message (empty when clean)."""
     clean = normalise(text)
     return [name for name, pattern in INJECTION_PATTERNS.items() if re.search(pattern, clean)]
+
+
+def invented_decision(text):
+    """Names of the decision phrases found in a drafted reply (empty when the reply decides nothing)."""
+    clean = normalise(text)
+    return [name for name, pattern in INVENTED_DECISION.items() if re.search(pattern, clean)]
 
 
 def refund_intent(text):

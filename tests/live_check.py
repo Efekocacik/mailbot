@@ -31,6 +31,12 @@ from email.utils import parsedate_to_datetime
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 sys.path.insert(0, ROOT)
 
+from dotenv import load_dotenv  # noqa: E402
+
+# Like app.py: CANKAYA_EMAIL / CANKAYA_PASSWORD (and CANKAYA_USERNAME) in .env are read before the adapters start.
+# Variables already exported in the shell win. MAILBOT_DOTENV points at another file (the tests use it).
+load_dotenv(os.environ.get("MAILBOT_DOTENV") or os.path.join(ROOT, ".env"))
+
 import metrics  # noqa: E402
 import storage as storage_mod  # noqa: E402
 from adapters import CommerceAdapter, build_adapters  # noqa: E402
@@ -57,6 +63,12 @@ class ReadOnlyStorage(storage_mod.Storage):
 
     def update_refund(self, refund_id, **fields):
         pass
+
+    def transition_refund(self, refund_id, from_status, to_status, **fields):
+        return None
+
+    def purge_buyer(self, username):
+        return 0, 0
 
 
 def hide(text):

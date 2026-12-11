@@ -1,5 +1,7 @@
 import json
 import os
+import shutil
+import tempfile
 import threading
 import uuid
 from datetime import datetime, timedelta
@@ -67,6 +69,7 @@ DEFAULT_SETTINGS = {
     "ebay_client_id": "",
     "ebay_client_secret": "",
     "ebay_refresh_token": "",
+    "ebay_refresh_token_saved_at": "",  # set when a new refresh token is saved; eBay's lasts about 18 months
     "ebay_instructions": "",
     "templates": [
         {
@@ -112,6 +115,7 @@ DEFAULT_SETTINGS = {
     "amazon_order_template": DEFAULT_ORDER_TEMPLATE,
     "amazon_auto_reply": False,
     "webmail_email": "",
+    "webmail_username": "",  # IMAP/SMTP login when the server wants something other than the e-mail address
     "webmail_host": "",
     "webmail_instructor": "",
     "webmail_tone": "formal",
@@ -151,12 +155,42 @@ class Storage:
         try:
             with open(path, "r", encoding="utf-8") as f:
                 return json.load(f)
-        except Exception:
+        except FileNotFoundError:
+            return default
+        except (ValueError, OSError):
+            # A broken file is copied aside before anything overwrites it, so saved keys, answered ids and
+            # refund records can still be recovered by hand.
+            self._keep_corrupt(path)
             return default
 
+    @staticmethod
+    def _keep_corrupt(path):
+        try:
+            st = os.stat(path)
+            # Named after the broken file's own mtime, so repeated reads of the same broken file make one copy.
+            backup = f"{path}.corrupt-{datetime.fromtimestamp(st.st_mtime).strftime('%Y%m%d-%H%M%S-%f')}"
+            if st.st_size > 0 and not os.path.exists(backup):
+                shutil.copy2(path, backup)
+        except OSError:
+            pass
+
     def _write(self, path, data):
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        """Atomic: the data goes to a temporary file in the same folder, then replaces the target in one step,
+        so a crash mid-write leaves the old file whole instead of a half-written one."""
+        folder = os.path.dirname(path) or "."
+        fd, tmp = tempfile.mkstemp(prefix=os.path.basename(path) + ".", suffix=".tmp", dir=folder)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
 
     def get_settings(self):
         with self._lock:
@@ -182,6 +216,8 @@ class Storage:
                     continue
                 if k in SECRET_FIELDS and (v is None or v == ""):
                     continue
+                if k == "ebay_refresh_token" and v != current.get(k):
+                    current["ebay_refresh_token_saved_at"] = datetime.now().isoformat(timespec="seconds")
                 current[k] = v
             self._write(SETTINGS_FILE, current)
             return current
@@ -236,6 +272,36 @@ class Storage:
             refunds.append(entry)
             self._write(REFUNDS_FILE, refunds[-1000:])
             return entry
+
+    def transition_refund(self, refund_id, from_status, to_status, **fields):
+        """Moves a refund from one status to another only if it is still in `from_status`, all under one lock, so
+        two approvals of the same refund cannot both pass the check. Returns the updated refund or None."""
+        with self._lock:
+            refunds = self._read(REFUNDS_FILE, [])
+            refund = next((r for r in refunds if r["id"] == refund_id), None)
+            if not refund or refund.get("status") != from_status:
+                return None
+            refund.update(fields, status=to_status, updated=datetime.now().isoformat(timespec="seconds"))
+            self._write(REFUNDS_FILE, refunds)
+            return dict(refund)
+
+    def purge_buyer(self, username):
+        """Deletes the log and refund entries of one eBay buyer (Marketplace Account Deletion).
+        Returns (logs removed, refunds removed)."""
+        name = (username or "").strip().lower()
+        if not name:
+            return 0, 0
+        with self._lock:
+            logs = self._read(LOGS_FILE, [])
+            kept_logs = [log for log in logs if not ((log.get("channel") or "ebay") == "ebay"
+                                                     and str(log.get("from") or "").strip().lower() == name)]
+            refunds = self._read(REFUNDS_FILE, [])
+            kept_refunds = [r for r in refunds if str(r.get("buyer") or "").strip().lower() != name]
+            if len(kept_logs) != len(logs):
+                self._write(LOGS_FILE, kept_logs)
+            if len(kept_refunds) != len(refunds):
+                self._write(REFUNDS_FILE, kept_refunds)
+            return len(logs) - len(kept_logs), len(refunds) - len(kept_refunds)
 
     def update_refund(self, refund_id, **fields):
         with self._lock:

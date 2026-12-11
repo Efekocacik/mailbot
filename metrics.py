@@ -104,7 +104,8 @@ def draft_kind(result):
 
 def record_draft(channel, result, ms, message_language="", route="dashboard"):
     record("draft", channel=channel, kind=draft_kind(result), model=result.get("model") or "", ms=int(ms),
-           message_language=message_language or "", reply_language=result.get("language") or "", route=route)
+           message_language=message_language or "", reply_language=result.get("language") or "", route=route,
+           **({"invented_decision": True} if result.get("guarded_from") else {}))
 
 
 def record_send(channel, status, ok, route="dashboard"):

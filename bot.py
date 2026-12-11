@@ -162,18 +162,23 @@ class EmailBot:
 
             processed = 0
             for eid in ids:
-                status, msg_data = imap.fetch(eid, "(RFC822)")
-                if status != "OK" or not msg_data or not msg_data[0]:
+                # BODY.PEEK leaves the message unread: one whose LLM call fails stays UNSEEN and is retried on the
+                # next pass. RFC822 would set \Seen on the server at once and the message would never come back.
+                status, msg_data = imap.fetch(eid, "(BODY.PEEK[])")
+                raw = next((part[1] for part in msg_data or [] if isinstance(part, tuple)), None)
+                if status != "OK" or not raw:
                     continue
-                raw = msg_data[0][1]
                 msg = message_from_bytes(raw)
 
                 message_id = msg.get("Message-ID") or f"eid-{eid.decode() if isinstance(eid, bytes) else eid}"
                 if message_id in seen_ids:
+                    # handled on an earlier pass whose \Seen store failed: mark it now so it is not fetched again
+                    self._mark_seen(imap, eid)
                     continue
 
                 processed += 1
-                self._handle_message(msg, message_id, settings)
+                if self._handle_message(msg, message_id, settings):
+                    self._mark_seen(imap, eid)  # handled for good: now it may be marked as read
 
             return processed
         finally:
@@ -189,7 +194,7 @@ class EmailBot:
 
         if from_addr.lower() == settings["email"].lower():
             self.storage.add_seen_id(message_id)
-            return
+            return True
 
         if self._is_ignored(from_addr, msg, settings):
             self.storage.add_log({
@@ -198,7 +203,7 @@ class EmailBot:
                 "reason": "Otomatik/bülten e-postası olarak algılandı",
             })
             self.storage.add_seen_id(message_id)
-            return
+            return True
 
         started = time.perf_counter()
         try:
@@ -209,7 +214,7 @@ class EmailBot:
                 "from": from_addr, "subject": subject, "snippet": body[:200],
                 "reply_text": "", "status": "error", "reason": f"LLM hatası: {e}",
             })
-            return
+            return False  # not marked as seen anywhere: the next pass tries again
 
         model_used = decision.get("model", "")
         ms = (time.perf_counter() - started) * 1000
@@ -226,7 +231,7 @@ class EmailBot:
                 "reason": decision.get("reason") or "Cevap gerektirmiyor",
             })
             self.storage.add_seen_id(message_id)
-            return
+            return True
 
         reply_text = (decision.get("reply") or "").strip()
 
@@ -238,7 +243,7 @@ class EmailBot:
                 "reason": "Deneme modu: e-posta gönderilmedi",
             })
             self.storage.add_seen_id(message_id)
-            return
+            return True
 
         try:
             self._send_reply(settings, msg, from_addr, subject, reply_text)
@@ -255,6 +260,14 @@ class EmailBot:
             })
 
         self.storage.add_seen_id(message_id)
+        return True
+
+    @staticmethod
+    def _mark_seen(imap, eid):
+        try:
+            imap.store(eid, "+FLAGS", "\\Seen")
+        except (imaplib.IMAP4.error, OSError):
+            pass
 
     def _send_reply(self, settings, orig_msg, to_addr, orig_subject, reply_text):
         subject = orig_subject
