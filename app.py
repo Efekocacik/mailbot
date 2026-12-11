@@ -8,7 +8,8 @@ from urllib.parse import urlparse
 import uvicorn
 from dotenv import load_dotenv
 from fastapi import Body, FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 load_dotenv()
@@ -20,7 +21,10 @@ from ebay import (  # noqa: E402
     refund_rule_problems, reject_refund,
 )
 from ebay import test_connection as ebay_test_connection  # noqa: E402
-from llm import PROVIDERS, complete, generate_reply, missing_config, ollama_models, parse_json  # noqa: E402
+from llm import (  # noqa: E402
+    PROVIDERS, complete, configured_local_models, generate_reply, missing_config, missing_local_models, ollama_models,
+    parse_json,
+)
 from storage import DEMO_MODE, PROVIDER_PRESETS, SECRET_FIELDS, Storage  # noqa: E402
 import demo  # noqa: E402
 import metrics  # noqa: E402
@@ -30,6 +34,13 @@ BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MAX_PENDING_CONFIRMATIONS = 200
 DEMO_ALLOWED_POST = re.compile(r"^/api/channels/[^/]+/(proof|messages/[^/]+/(draft|dry-run|summary|translate))$")
 EMAIL_ADDRESS = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+# Host names this local server answers to. Anything else is refused, which stops DNS rebinding: a page on
+# attacker.example that re-points its name at 127.0.0.1 still sends "Host: attacker.example". "testserver" is the
+# test client's host. MAILBOT_ALLOWED_HOSTS adds more, comma separated (e.g. a tunnel name for eBay's deletion call).
+ALLOWED_HOSTS = ["127.0.0.1", "localhost", "testserver"] + [
+    h.strip() for h in os.environ.get("MAILBOT_ALLOWED_HOSTS", "").split(",") if h.strip()]
+EBAY_DELETION_PATH = "/ebay/account-deletion"
+COUNTS_TTL_SECONDS = 120  # the sidebar counts reuse a channel's last fetch for this long
 
 app = FastAPI(title="Mail Bot")
 # Vercel serves /static/* from public/static on its CDN; this mount serves the same folder locally.
@@ -41,6 +52,7 @@ bot.channels = [a for key, a in adapters.items() if key in ("trendyol", "hepsibu
 confirmations = {}
 metrics.secret_values = lambda: metrics.secret_strings(storage.get_settings(), SECRET_FIELDS)
 fetch_errors = {}  # last fetch error per channel, so a failing channel is counted once, not on every refresh
+last_fetch = {}  # channel -> (time, messages) of its last fetch, for the sidebar counts
 if DEMO_MODE:
     demo.seed(storage)
 proof.seed(storage)
@@ -60,6 +72,10 @@ def _refusal(request):
 async def guard(request: Request, call_next):
     if DEMO_MODE and request.url.path == "/api/ollama/models":
         return JSONResponse({"ok": True, "demo": True, "models": [], "message": demo.DEMO_MESSAGE})
+    if request.url.path == EBAY_DELETION_PATH:  # eBay's servers call this; they send no Origin, and it saves nothing
+        if request.headers.get("origin"):  # a browser page (CSRF) always sends Origin on a cross-site POST
+            return JSONResponse({"ok": False, "message": "Başka bir siteden gelen istek reddedildi."}, status_code=403)
+        return await call_next(request)
     if request.method == "POST":
         refusal = _refusal(request)
         if refusal:
@@ -67,6 +83,10 @@ async def guard(request: Request, call_next):
         if DEMO_MODE and request.url.path == "/api/test-llm":
             return JSONResponse({"ok": True, **demo.TEST_RESULT})
     return await call_next(request)
+
+
+if not DEMO_MODE:  # added last, so it runs first; the hosted demo answers on its own Vercel host name
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS)
 
 
 @app.get("/")
@@ -139,10 +159,15 @@ def providers():
 
 @app.get("/api/ollama/models")
 def ollama_installed_models():
+    """Installed models, and which of the configured ones (main, fallback) are missing."""
+    settings = storage.get_settings()
+    configured = configured_local_models(settings)
     try:
-        return {"ok": True, "models": ollama_models(storage.get_settings())}
+        installed = ollama_models(settings)
     except Exception as e:
-        return {"ok": False, "models": [], "message": str(e)}
+        return {"ok": False, "models": [], "configured": configured, "missing": [], "message": str(e)}
+    return {"ok": True, "models": installed, "configured": configured,
+            "missing": missing_local_models(settings, installed)}
 
 
 # ---- channels --------------------------------------------------------------------
@@ -188,11 +213,27 @@ def channel_messages(channel: str):
         # The ids let /api/metrics count distinct messages; repeated refreshes add nothing.
         metrics.record("fetch", channel=channel, count=len(messages), ids=[m.id for m in messages], ok=True)
     fetch_errors[channel] = error
+    last_fetch[channel] = (time.time(), messages)
     seen = storage.get_seen_ids()
     return {
         "status": adapter.status(),
-        "messages": [{**m.to_dict(), "answered": _answer_key(channel, m.id) in seen} for m in messages],
+        "messages": [{**m.to_dict(), "answered": _answer_key(channel, m.id) in seen, "flags": adapter.list_flags(m)}
+                     for m in messages],
     }
+
+
+@app.get("/api/channels/counts")
+def channel_counts():
+    """Unanswered messages per channel for the sidebar. A channel fetched in the last COUNTS_TTL_SECONDS is
+    counted from that fetch, so opening the page or pressing Yenile does not call every live API again."""
+    seen, counts = storage.get_seen_ids(), {}
+    for key, adapter in adapters.items():
+        fetched_at, messages = last_fetch.get(key, (0, None))
+        if messages is None or time.time() - fetched_at > COUNTS_TTL_SECONDS:
+            messages = adapter.fetch_unread_messages()
+            last_fetch[key] = (time.time(), messages)
+        counts[key] = sum(1 for m in messages if not m.no_response_needed and _answer_key(key, m.id) not in seen)
+    return {"counts": counts, "ttl_seconds": COUNTS_TTL_SECONDS}
 
 
 @app.get("/api/channels/{channel}/messages/{message_id}")
@@ -323,7 +364,9 @@ def cankaya_templates():
 
 @app.post("/api/cankaya/connect")
 def cankaya_connect(data: dict = Body(default={})):
-    return {"ok": True, "status": adapters["cankaya"].connect(str(data.get("email") or ""), str(data.get("password") or ""))}
+    username = data.get("username")
+    return {"ok": True, "status": adapters["cankaya"].connect(str(data.get("email") or ""), str(data.get("password") or ""),
+                                                             None if username is None else str(username))}
 
 
 @app.post("/api/cankaya/disconnect")
@@ -491,6 +534,48 @@ def refund_approve(refund_id: str):
 def refund_reject(refund_id: str):
     ok, message = reject_refund(storage, refund_id)
     return {"ok": ok, "message": message}
+
+
+# ---- eBay Marketplace Account Deletion ------------------------------------------------
+def _deletion_config():
+    """(verification token, endpoint URL) from the environment, never from code or the settings file."""
+    return os.environ.get("EBAY_VERIFICATION_TOKEN", "").strip(), os.environ.get("EBAY_DELETION_ENDPOINT", "").strip()
+
+
+def deletion_challenge_response(challenge_code, token, endpoint):
+    """eBay's check: hex SHA-256 of challengeCode + verificationToken + endpoint, in that order."""
+    return hashlib.sha256((challenge_code + token + endpoint).encode("utf-8")).hexdigest()
+
+
+@app.get(EBAY_DELETION_PATH)
+def ebay_deletion_challenge(challenge_code: str = ""):
+    token, endpoint = _deletion_config()
+    if not token or not endpoint:
+        return JSONResponse({"message": "EBAY_VERIFICATION_TOKEN ve EBAY_DELETION_ENDPOINT ayarlı değil."}, status_code=503)
+    if not challenge_code:
+        return JSONResponse({"message": "challenge_code eksik"}, status_code=400)
+    return {"challengeResponse": deletion_challenge_response(challenge_code, token, endpoint)}
+
+
+@app.post(EBAY_DELETION_PATH)
+async def ebay_deletion_notice(request: Request):
+    """A buyer closed their eBay account: delete what this app kept about them (log lines and refund records)."""
+    token, endpoint = _deletion_config()
+    if not token or not endpoint:
+        return JSONResponse({"message": "Hesap silme bildirimi ayarlı değil."}, status_code=503)
+    try:
+        payload = await request.json()
+    except ValueError:
+        return JSONResponse({"message": "Geçersiz JSON"}, status_code=400)
+    notification = payload.get("notification") if isinstance(payload, dict) else None
+    data = notification.get("data") if isinstance(notification, dict) else None
+    username = str(data.get("username") or "").strip() if isinstance(data, dict) else ""
+    if not username:
+        return JSONResponse({"message": "notification.data.username eksik"}, status_code=400)
+    logs_removed, refunds_removed = storage.purge_buyer(username)
+    # The event has counts only: writing the name here would keep what was just deleted.
+    metrics.record("account_deletion", channel="ebay", logs=logs_removed, refunds=refunds_removed)
+    return Response(status_code=204)
 
 
 if __name__ == "__main__":

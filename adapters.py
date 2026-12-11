@@ -21,18 +21,19 @@ from contextlib import contextmanager
 from email.utils import make_msgid, parseaddr, parsedate_to_datetime
 
 from ebay import (
-    EbayClient, EbayError, EbayProcessor, fill_template, gather_evidence, placeholder_values, refund_rule_checks,
-    shop_stats,
+    EbayClient, EbayError, EbayProcessor, fill_template, gather_evidence, placeholder_values, refresh_token_warning,
+    refund_rule_checks, shop_stats,
 )
 from ebay import test_connection as ebay_test_connection
 import metrics
+import llm
 from llm import local_draft, parse_json
 from marketplaces import (
     TRENDYOL_MIN_ANSWER, AmazonClient, HepsiburadaClient, MarketplaceError, TrendyolClient, parse_date,
 )
 from rules import (
-    AcademicRuleEngine, RuleResult, check, detect_injection, injection_check, is_thanks_only, normalise,
-    refund_intent, suggest_template,
+    AcademicRuleEngine, RuleResult, check, detect_injection, injection_check, invented_decision, is_thanks_only,
+    normalise, refund_intent, suggest_template,
 )
 from storage import DATA_DIR
 
@@ -180,6 +181,14 @@ class BaseChannelAdapter(ABC):
     def get_message(self, message_id):
         return next((m for m in self.fetch_unread_messages() if m.id == message_id), None)
 
+    def list_flags(self, message):
+        """The list's chips (İade, Güvenlik, Onay gerekli) from the same rules.py code the detail pane uses,
+        without the context lookups evaluate_rules may need, so the browser keeps no copy of the patterns."""
+        injection = bool(detect_injection(message.body))
+        refund = bool(refund_intent(message.body)) or message.kind == "claim"
+        return {"refund": refund, "injection": injection,
+                "requires_approval": refund or injection or not message.can_reply}
+
     def translate(self, message, target="tr"):
         """Translation on this computer, shown beside the original; the reply and the rules still use the original."""
         target = target if target in LANGUAGE_NAMES else "tr"
@@ -232,6 +241,15 @@ WHERE_IS_ORDER = re.compile(r"where\s+is\s+my|nerede|kargom|tracking|takip")
 PANEL_ONLY = "Bu talebe API üzerinden yazılı cevap verilemiyor: satıcı panelinden işlem yapın. Kural sonucu yol gösterir."
 OFFLINE_NOTE = "Ollama'ya ulaşılamadı: bu metin hazır yedek metindir, model yazmadı."
 SHOP_CACHE_SECONDS = 600
+
+
+def offline_note():
+    """The note for a canned offline text: says which model is not installed instead of only "unreachable"."""
+    missing = [model for model, error in llm.local_errors() if "kurulu değil" in error]
+    if missing:
+        return (f"Model kurulu değil ({', '.join(missing)}): bu metin hazır yedek metindir, model yazmadı. "
+                f"Terminalde: ollama pull {missing[-1]}")
+    return OFFLINE_NOTE
 
 
 class CommerceAdapter(BaseChannelAdapter):
@@ -374,7 +392,7 @@ class CommerceAdapter(BaseChannelAdapter):
             json.dumps({"reply": DUMMY_REPLY_EN if language == "en" else DUMMY_REPLY_TR}, ensure_ascii=False))
         data = parse_json(raw) or {}
         text = str(data.get("reply") or raw).strip()
-        note = OFFLINE_NOTE if simulated else REPLY_LANGUAGE_NOTE.format(language=LANGUAGE_NAMES[language])
+        note = offline_note() if simulated else REPLY_LANGUAGE_NOTE.format(language=LANGUAGE_NAMES[language])
         return {"text": text, "model": model, "simulated": simulated, "source": "llm", "language": language, "note": note}
 
     def send_reply(self, message_id, reply_text, dry_run=True):
@@ -443,6 +461,14 @@ class EbayAdapter(CommerceAdapter):
         super().__init__(storage)
         self.client_factory = client_factory
         self._conversations = {}
+
+    def status(self):
+        status = super().status()
+        warning = refresh_token_warning(self.settings) if status["mode"] == "live" else ""
+        if warning:
+            status["detail"] = f"{status['detail']} · {warning}"
+            status["warning"] = warning
+        return status
 
     def samples_for_now(self):
         order = _sim_order("12-34567-89012", "uk_buyer_22", "Emma Clarke", "Handmade ceramic mug", "12.99", "GBP",
@@ -787,6 +813,8 @@ DECISION_REPLY_EN = (
     "Kind regards,\n{instructor}"
 )
 DECISION_NOTE = "Kararı size ait bir talep: model kullanılmadı, tarafsız bir alındı metni hazırlandı."
+INVENTED_DECISION_NOTE = ("Model kendi adına bir karar yazdı ({found}): bu metin kullanılmadı, tarafsız bir alındı metni "
+                          "hazırlandı. Kararı siz verin.")
 TONES = {
     "formal": "resmî ve akademik",
     "short": "çok kısa ve net, en fazla üç cümle",
@@ -857,15 +885,19 @@ class Mailbox:
     and BODY.PEEK leave the unread flag alone."""
     last_uids = 30
 
-    def __init__(self, hosts, address, password, smtp_host=None, imap_class=None, smtp_class=None, network_hint=""):
+    def __init__(self, hosts, address, password, smtp_host=None, imap_class=None, smtp_class=None, network_hint="",
+                 login="", login_hint=""):
         self.hosts, self.address, self.password = tuple(hosts), address, password
         self.smtp_host, self.imap_class, self.smtp_class = smtp_host, imap_class, smtp_class
         self.network_hint = network_hint
+        # The identity for IMAP/SMTP login; the From address stays `address`. Default: the address itself.
+        self.login = (login or "").strip() or address
+        self.login_hint = login_hint
         self.host = None
 
     def _reason(self, error):
         if isinstance(error, imaplib.IMAP4.error):
-            return "Sunucu girişi reddetti (e-posta veya şifre yanlış olabilir)"
+            return "Sunucu girişi reddetti (e-posta veya şifre yanlış olabilir)" + self.login_hint
         return f"Sunucuya ulaşılamadı{self.network_hint} ({type(error).__name__})"
 
     def _open(self):
@@ -874,7 +906,7 @@ class Mailbox:
             try:
                 imap = (self.imap_class or imaplib.IMAP4_SSL)(
                     host, IMAP_PORT, ssl_context=ssl.create_default_context(), timeout=NET_TIMEOUT)
-                imap.login(self.address, self.password)
+                imap.login(self.login, self.password)
                 self.host = host
                 return imap
             except imaplib.IMAP4.error as e:
@@ -954,7 +986,7 @@ class Mailbox:
         host = self.smtp_host or self.host or self.hosts[0]
         with (self.smtp_class or smtplib.SMTP)(host, SMTP_PORT, timeout=NET_TIMEOUT) as smtp:
             smtp.starttls(context=ssl.create_default_context())
-            smtp.login(self.address, self.password)
+            smtp.login(self.login, self.password)
             smtp.send_message(outgoing)
         return outgoing
 
@@ -996,24 +1028,35 @@ class CankayaWebmailAdapter(BaseChannelAdapter):
         password = os.environ.get("CANKAYA_PASSWORD", "")
         self.email = address or self.settings.get("webmail_email", "")
         if address and password:
-            self.box = self._mailbox(address, password)
+            self.box = self._mailbox(address, password, os.environ.get("CANKAYA_USERNAME", ""))
         else:
             self.error = "E-posta ve şifre girilmedi"
 
     # ---- connection -------------------------------------------------------
-    def _mailbox(self, address, password):
-        custom = (self.settings.get("webmail_host") or "").strip()
-        return Mailbox((custom,) if custom else IMAP_HOSTS, address, password, None, self.imap_class, self.smtp_class,
-                       "; ağınız 993 portunu engelliyor olabilir")
+    @staticmethod
+    def login_hint(login):
+        """Shown with a refused login. Only one attempt is ever made (lockout), so the other form is suggested."""
+        if "@" in login:
+            return ". Sunucu yalnızca kullanıcı adını bekliyorsa 'Kullanıcı adı' alanına @cankaya.edu.tr olmadan yazıp tekrar deneyin"
+        return ". Kullanıcı adıyla reddedildi: 'Kullanıcı adı' alanını boş bırakıp tam e-posta adresiyle deneyin"
 
-    def connect(self, email_address, password):
+    def _mailbox(self, address, password, username=""):
+        custom = (self.settings.get("webmail_host") or "").strip()
+        login = (username or self.settings.get("webmail_username") or "").strip() or address
+        return Mailbox((custom,) if custom else IMAP_HOSTS, address, password, None, self.imap_class, self.smtp_class,
+                       "; ağınız 993 portunu engelliyor olabilir", login=login, login_hint=self.login_hint(login))
+
+    def connect(self, email_address, password, username=None):
         self.email, self.error, self._live, self._stats = email_address.strip(), "", {}, {}
         self.box = None
         if not self.email or not password:
             self.error = "E-posta ve şifre girilmedi"
             return self.status()
-        self.storage.update_settings({"webmail_email": self.email})
-        self.box = self._mailbox(self.email, password)
+        patch = {"webmail_email": self.email}
+        if username is not None:  # the form always sends it; an empty one means "log in with the e-mail address"
+            patch["webmail_username"] = username.strip()
+        self.storage.update_settings(patch)
+        self.box = self._mailbox(self.email, password, username or "")
         self._refresh()
         return self.status()
 
@@ -1177,6 +1220,11 @@ class CankayaWebmailAdapter(BaseChannelAdapter):
     def evaluate_rules(self, message, context):
         return self.rules.evaluate(message.subject, message.body)
 
+    def list_flags(self, message):
+        result = self.rules.evaluate(message.subject, message.body)
+        return {"refund": False, "injection": "PROMPT_INJECTION" in result.violations,
+                "requires_approval": result.requires_approval}
+
     def _policy(self, message, course):
         policies = course.get("policies") or {}
         text = normalise(message.body)
@@ -1221,9 +1269,17 @@ class CankayaWebmailAdapter(BaseChannelAdapter):
             f"Gelen e-posta:\n{message.body}",
             json.dumps({"reply": DUMMY_ACADEMIC_EN if language == "en" else DUMMY_ACADEMIC}, ensure_ascii=False))
         data = parse_json(raw) or {}
-        return {"text": str(data.get("reply") or raw).strip(), "model": model, "simulated": simulated,
-                "source": "llm", "language": language,
-                "note": OFFLINE_NOTE if simulated else REPLY_LANGUAGE_NOTE.format(language=LANGUAGE_NAMES[language])}
+        text = str(data.get("reply") or raw).strip()
+        found = [] if simulated else invented_decision(text)
+        if found:
+            # The prompt forbids deciding a grade, deadline or attendance; when the model did it anyway, its text is
+            # replaced by the same neutral acknowledgement the decision lock uses.
+            guarded, _ = fill_template(DECISION_REPLY_EN if language == "en" else DECISION_REPLY, context.data)
+            return {"text": guarded, "model": model, "simulated": False, "source": "guard", "language": language,
+                    "guarded_from": "llm", "invented_decision": found,
+                    "note": INVENTED_DECISION_NOTE.format(found=", ".join(found))}
+        return {"text": text, "model": model, "simulated": simulated, "source": "llm", "language": language,
+                "note": offline_note() if simulated else REPLY_LANGUAGE_NOTE.format(language=LANGUAGE_NAMES[language])}
 
     def _language(self, language, message=None):
         """'tr' or 'en'. 'auto' answers in the sender's language; a new e-mail has no sender, so it is Turkish."""
@@ -1245,7 +1301,7 @@ class CankayaWebmailAdapter(BaseChannelAdapter):
         data = parse_json(raw) or {}
         text = " ".join(filter(None, (str(data.get("summary") or raw).strip(),
                                       f"Yapılacak: {data['action']}" if data.get("action") else "")))
-        return {"text": text, "model": model, "simulated": simulated, "source": "llm", "note": OFFLINE_NOTE if simulated else ""}
+        return {"text": text, "model": model, "simulated": simulated, "source": "llm", "note": offline_note() if simulated else ""}
 
     def compose(self, to, subject, instruction, tone="", language=""):
         """Writes a new e-mail from the owner's own note, so the injection filter has nothing to guard here."""
@@ -1256,7 +1312,7 @@ class CankayaWebmailAdapter(BaseChannelAdapter):
             json.dumps({"reply": instruction}, ensure_ascii=False))
         data = parse_json(raw) or {}
         return {"text": str(data.get("reply") or raw).strip(), "model": model, "simulated": simulated,
-                "source": "llm", "note": OFFLINE_NOTE if simulated else ""}
+                "source": "llm", "note": offline_note() if simulated else ""}
 
     def send_reply(self, message_id, reply_text, dry_run=True):
         if dry_run:

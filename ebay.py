@@ -29,6 +29,27 @@ MAX_MESSAGE_CHARS = 2000
 CURRENCY_SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$", "TRY": "₺"}
 
 _token_cache = {}
+REFRESH_TOKEN_EXPIRED = (
+    "eBay Refresh Token süresi dolmuş veya iptal edilmiş (invalid_grant). developer.ebay.com → Application Keys → "
+    "User Tokens → 'Get a Token from eBay via Your Application' ile yeniden alın ve Ayarlar'a kaydedin. "
+    "Sandbox ile Production anahtarlarının karışmadığını da kontrol edin."
+)
+REFRESH_TOKEN_WARN_DAYS = 17 * 30  # eBay's user refresh token lasts about 18 months
+
+
+def refresh_token_warning(settings, now=None):
+    """A Turkish warning when the saved refresh token is over about 17 months old, otherwise ""."""
+    saved = settings.get("ebay_refresh_token_saved_at") or ""
+    if not saved or not settings.get("ebay_refresh_token"):
+        return ""
+    try:
+        age = ((now or datetime.now()) - datetime.fromisoformat(saved)).days
+    except (TypeError, ValueError):
+        return ""
+    if age < REFRESH_TOKEN_WARN_DAYS:
+        return ""
+    return (f"eBay Refresh Token {age} gün önce kaydedildi; yaklaşık 18 ayda bir yenilenmesi gerekir. "
+            "Süresi dolmadan developer.ebay.com → User Tokens üzerinden yenisini alın.")
 
 
 class EbayError(RuntimeError):
@@ -82,7 +103,12 @@ class EbayClient:
             data=body,
             headers={"Authorization": "Basic " + basic, "Content-Type": "application/x-www-form-urlencoded"},
         )
-        data = self._send(req, "eBay girişi başarısız")
+        try:
+            data = self._send(req, "eBay girişi başarısız")
+        except EbayError as e:
+            if "invalid_grant" in str(e):  # expired, revoked, or issued for another environment
+                raise EbayError(REFRESH_TOKEN_EXPIRED) from None
+            raise
         token = data.get("access_token")
         if not token:
             raise EbayError("eBay girişi başarısız: erişim anahtarı dönmedi")
@@ -756,12 +782,12 @@ class EbayProcessor:
 
 # ---- manual approval --------------------------------------------------------
 def approve_refund(storage, settings, refund_id, client=None):
-    refund = storage.get_refund(refund_id)
-    if not refund or refund.get("status") != "pending":
+    # Check and claim in one locked step: a double click or two tabs cannot both see "pending" and pay twice.
+    refund = storage.transition_refund(refund_id, "pending", "processing")
+    if not refund:
         return False, "Bu iade artık onay beklemiyor."
-    storage.update_refund(refund_id, status="processing")
-    client = client or EbayClient(settings)
     try:
+        client = client or EbayClient(settings)
         result = client.issue_refund(
             refund["order_id"], refund["amount"], refund["currency"], refund["reason"],
             "Sorry for the trouble with your order.",
@@ -769,6 +795,11 @@ def approve_refund(storage, settings, refund_id, client=None):
     except EbayError as e:
         storage.update_refund(refund_id, status="failed", error=str(e))
         return False, f"İade yapılamadı: {e}"
+    except Exception as e:  # never leave it in "processing" for ever; it is not retried automatically either
+        error = (f"Beklenmeyen hata ({type(e).__name__}). İadenin yapılıp yapılmadığını eBay Seller Hub'da "
+                 "kontrol edin.")
+        storage.update_refund(refund_id, status="failed", error=error)
+        return False, f"İade yapılamadı: {error}"
     storage.update_refund(refund_id, status="refunded", ebay_refund_id=result.get("refundId", ""))
 
     money = format_money(refund["amount"], refund["currency"])
@@ -792,10 +823,8 @@ def approve_refund(storage, settings, refund_id, client=None):
 
 
 def reject_refund(storage, refund_id):
-    refund = storage.get_refund(refund_id)
-    if not refund or refund.get("status") != "pending":
+    if not storage.transition_refund(refund_id, "pending", "rejected"):
         return False, "Bu iade artık onay beklemiyor."
-    storage.update_refund(refund_id, status="rejected")
     return True, "İade reddedildi (alıcıya mesaj gönderilmedi)."
 
 
@@ -803,6 +832,9 @@ def test_connection(settings):
     client = EbayClient(settings)
     unread = len(client.unread_conversations(max_conversations=50))
     lines = [f"Mesajlar: bağlantı başarılı, {unread} okunmamış alıcı konuşması var."]
+    warning = refresh_token_warning(settings)
+    if warning:
+        lines.append(warning)
     try:
         orders = client.recent_orders(days=30, max_orders=200)
         lines.append(f"Siparişler: bağlantı başarılı, son 30 günde {len(orders)} sipariş bulundu.")

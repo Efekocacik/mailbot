@@ -1,5 +1,6 @@
 import json
 import re
+import threading
 import urllib.error
 import urllib.request
 
@@ -113,6 +114,32 @@ def _ollama_base(settings):
     return (settings.get("ollama_url") or "http://localhost:11434").rstrip("/")
 
 
+_local = threading.local()  # per-thread: the errors of the last local_draft call, for the draft's note
+
+
+def configured_local_models(settings):
+    """{"main": ..., "fallback": ...}: the models local_draft will try, in that order."""
+    main = (settings.get("llm_model") or "").strip() if settings.get("llm_provider") == "ollama" else ""
+    return {"main": main or PROVIDERS["ollama"]["default_model"],
+            "fallback": (settings.get("ollama_fallback_model") or "").strip()}
+
+
+def is_installed(model, installed):
+    """True when `model` is in Ollama's list, by full name or by the part before ':' (qwen3.5 = qwen3.5:latest)."""
+    names = set(installed) | {name.split(":")[0] for name in installed}
+    return model in names
+
+
+def missing_local_models(settings, installed):
+    """Configured local models (main, fallback) that Ollama does not have."""
+    return [m for m in dict.fromkeys(configured_local_models(settings).values()) if m and not is_installed(m, installed)]
+
+
+def local_errors():
+    """[(model, error)] from the last local_draft call in this thread; empty when a model answered."""
+    return list(getattr(_local, "errors", []))
+
+
 def ollama_models(settings):
     """Names of the models installed in the local Ollama server."""
     try:
@@ -165,15 +192,19 @@ def _call_ollama(settings, model, system_prompt, user_message, images=None, json
 def local_draft(settings, system_prompt, user_message, dummy_text):
     """Draft on this computer only, whatever cloud provider is selected: main model, then the fallback, then a
     canned text clearly marked as offline. Returns (text, model, simulated)."""
-    main = (settings.get("llm_model") or "").strip() if settings.get("llm_provider") == "ollama" else ""
-    models = [main or PROVIDERS["ollama"]["default_model"], (settings.get("ollama_fallback_model") or "").strip()]
+    models = configured_local_models(settings).values()
+    errors = []
+    _local.errors = errors
     for model in dict.fromkeys(m for m in models if m):
         try:
             text = _call_ollama(settings, model, system_prompt, user_message)
-        except RuntimeError:
+        except RuntimeError as e:
+            errors.append((model, str(e)))  # kept for the note: "not installed" is said, not hidden
             continue
         if text.strip():
+            _local.errors = []
             return text, model, False
+        errors.append((model, "boş cevap"))
     return dummy_text, "offline-dummy", True
 
 
@@ -239,18 +270,45 @@ def _call_openai_compatible(base_url, api_key, model, system_prompt, user_messag
         raise RuntimeError(f"Beklenmeyen cevap: {str(data)[:300]}") from None
 
 
+def _first_object(text):
+    """The first complete JSON object in text, skipping objects that are a value inside a larger, broken one."""
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"\{", text):
+        try:
+            candidate, end = decoder.raw_decode(text, match.start())
+        except ValueError:
+            continue
+        # Followed by , } or ]: this is e.g. the "refund" object of an answer that failed to parse, not the answer.
+        if text[end:].lstrip()[:1] in (",", "}", "]"):
+            continue
+        return candidate
+    return None
+
+
 def parse_json(text):
     """Pull the first JSON object out of a model response; None if there isn't a valid one."""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
     text = re.sub(r"```(?:json)?", "", text).strip()
-    match = re.search(r"\{.*\}", text, flags=re.DOTALL)
-    if not match:
+    data = None
+    # A stray closing tag with no opening one: everything before it was the model thinking out loud.
+    # If nothing parses after it, the tag may sit inside the answer's own text, so the whole text is tried.
+    if "</think>" in text:
+        data = _first_object(text.rsplit("</think>", 1)[1])
+    if data is None:
+        data = _first_object(text)
+    if data is None:
         return None
-    try:
-        data = json.loads(match.group(0))
-    except Exception:
-        return None
-    return data if isinstance(data, dict) else None
+    # Small models sometimes put the whole JSON answer inside the "reply" string
+    # ({"reply": "{\"reply\": \"Dear ...\"}"}). Unwrap that once, keeping outer fields.
+    inner_text = data.get("reply")
+    if isinstance(inner_text, str) and inner_text.lstrip().startswith("{"):
+        try:
+            inner = json.loads(inner_text.strip())
+        except Exception:
+            inner = None
+        if isinstance(inner, dict) and isinstance(inner.get("reply"), str):
+            data = {**inner, **{k: v for k, v in data.items() if k != "reply"}, "reply": inner["reply"]}
+    return data
 
 
 PARSE_FAILED = "Model cevabı ayrıştırılamadı"

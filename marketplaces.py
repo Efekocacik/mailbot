@@ -31,10 +31,29 @@ class MarketplaceError(RuntimeError):
     pass
 
 
+AUTH_HINTS = {
+    "production": "API anahtarı/şifresi yanlış olabilir veya hesabın bu servise izni yok",
+    "stage": ("Trendyol STAGE ortamı: çağrı yapılan IP adresinin Trendyol tarafından izin listesine alınması ve "
+              "ayrı test hesabı bilgileri gerekir; canlı mağaza anahtarları burada çalışmaz"),
+    "sit": ("Hepsiburada SIT (test) ortamı: Hepsiburada'dan alınan ayrı test mağazası (merchant) bilgileri gerekir; "
+            "canlı mağaza bilgileri burada çalışmaz"),
+}
+
+
 class ApiClient:
+    env_setting = ""  # the settings key that picks production or the test environment
+
     def __init__(self, settings, transport=None):
         self.settings = settings
         self.transport = transport
+
+    @property
+    def env(self):
+        value = self.settings.get(self.env_setting) if self.env_setting else ""
+        return value if value in AUTH_HINTS else "production"
+
+    def auth_hint(self):
+        return AUTH_HINTS[self.env]
 
     def _field(self, name):
         return str(self.settings.get(name) or "").strip()
@@ -45,6 +64,9 @@ class ApiClient:
                 response = http.request(method, url, **kwargs)
         except httpx.HTTPError as e:
             raise MarketplaceError(f"{context}: bağlantı kurulamadı ({type(e).__name__})") from None
+        if response.status_code in (401, 403):
+            # The hint comes before the body: metrics.short_detail keeps only the text up to "(HTTP nnn)".
+            raise MarketplaceError(f"{context}: {self.auth_hint()} (HTTP {response.status_code}): {response.text[:300]}")
         if response.status_code >= 400:
             raise MarketplaceError(f"{context} (HTTP {response.status_code}): {response.text[:300]}")
         try:
@@ -100,6 +122,8 @@ def shop_from(totals):
 
 # ---- Trendyol --------------------------------------------------------------------
 class TrendyolClient(ApiClient):
+    env_setting = "trendyol_env"
+
     def __init__(self, settings, transport=None):
         super().__init__(settings, transport)
         self.base = TRENDYOL_HOSTS.get(settings.get("trendyol_env"), TRENDYOL_HOSTS["production"])
@@ -160,6 +184,8 @@ class TrendyolClient(ApiClient):
 
 # ---- Hepsiburada -----------------------------------------------------------------
 class HepsiburadaClient(ApiClient):
+    env_setting = "hepsiburada_env"
+
     def __init__(self, settings, transport=None):
         super().__init__(settings, transport)
         self.hosts = HEPSIBURADA_HOSTS.get(settings.get("hepsiburada_env"), HEPSIBURADA_HOSTS["production"])

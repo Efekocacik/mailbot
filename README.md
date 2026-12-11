@@ -41,7 +41,9 @@ python3 app.py
 ```
 
 Tarayıcıda [http://localhost:5050](http://localhost:5050) adresini açın. Sunucu FastAPI'dir ve yalnızca bu bilgisayardan
-erişilebilir (`127.0.0.1`).
+erişilebilir (`127.0.0.1`). Ayrıca yalnızca `localhost` / `127.0.0.1` adıyla gelen isteklere cevap verir; başka bir alan adıyla
+gelen istek (DNS rebinding) HTTP 400 alır. Başka bir ad gerekiyorsa (ör. eBay hesap silme bildirimi için bir tünel),
+`.env` içinde `MAILBOT_ALLOWED_HOSTS=ad1,ad2` yazın.
 
 ## Mimari
 
@@ -64,13 +66,25 @@ Gelen Kutusu'ndaki taslaklar, seçili bulut sağlayıcısından bağımsız olar
   üretir. Onayın süresi yoktur; metin değişirse, onay kullanılırsa ya da aynı mesaj için yenisi istenirse geçersiz olur. Aynı mesaja iki kez cevap verilemez.
 - **Prompt injection** bulunan mesaj modele verilmez, şablon da doldurulmaz. Cevabı ancak kendiniz yazabilirsiniz; eBay
   botunda bu mesajlardan gelen iade önerisi yok sayılır.
-- Başka bir siteden gelen POST istekleri reddedilir.
+- Başka bir siteden gelen POST istekleri reddedilir; başka bir alan adıyla (`Host`) gelen her istek HTTP 400 alır.
+- eBay iadesinin onayı tek bir kilitli adımda "bekliyor"dan "işleniyor"a geçer: çift tıklama veya iki sekme aynı iadeyi iki kez
+  yapamaz. Beklenmeyen bir hata iadeyi "başarısız" yapar ve Seller Hub'dan kontrol etmenizi söyler.
+- Ayar ve kayıt dosyaları önce geçici bir dosyaya yazılıp tek adımda yerine konur; yarıda kalan yazım eski dosyayı bozmaz.
+  Bozuk bir JSON dosyası üzerine yazılmadan önce `<dosya>.corrupt-<zaman>` olarak kopyalanır.
 
 ## Çankaya Webmail
 
 Bağlantı **Ayarlar** sekmesindedir. E-posta ve şifreyi orada ya da `.env` dosyasına (`.env.example`) yazın. Arayüzde girilen şifre yalnızca
 çalışan oturumun belleğinde durur, diske yazılmaz. Sunucu `mail.cankaya.edu.tr` (`webmail.cankaya.edu.tr` yalnızca web arayüzüdür, IMAP vermez), IMAP 993, SMTP 587.
-Reddedilen girişte diğer sunucu denenmez, hesap kilitlenmesin diye.
+Reddedilen girişte diğer sunucu ya da başka bir kullanıcı adı biçimi denenmez, hesap kilitlenmesin diye.
+
+Giriş iki biçimde yapılabilir:
+
+- **Tam e-posta adresiyle** (varsayılan): "Kullanıcı adı" alanı boş kalır, IMAP/SMTP girişi `ad.soyad@cankaya.edu.tr` ile yapılır.
+- **Yalnızca kullanıcı adıyla:** sunucu `@cankaya.edu.tr` olmadan bekliyorsa "Kullanıcı adı" alanına `ad.soyad` yazın
+  (ya da `.env` içinde `CANKAYA_USERNAME=ad.soyad`). Gönderen (From) adresi yine e-posta adresi olarak kalır.
+
+Giriş reddedilirse mesaj diğer biçimi önerir; tekrar denemeyi siz başlatırsınız.
 
 - Gelen kutusu salt okunur açılır, e-postalar okundu olarak işaretlenmez; bülten ve otomatik iletiler atlanır.
 - **Sıralama ve arama:** e-postalar "Kararınız gerekli", "Ders" ve "Diğer" olarak ayrılır, metin içinde aranır.
@@ -80,6 +94,10 @@ Reddedilen girişte diğer sunucu denenmez, hesap kilitlenmesin diye.
 - **Yeni E-posta:** ne yazmak istediğinizi anlatırsınız, asistan yazar, iki tıklamayla gönderilir.
 - **`GRADE_APPEAL`, `DEADLINE_EXTENSION`, `ATTENDANCE_WAIVER`:** bu talepler hoca onayına kilitlenir ve modele bırakılmaz. Testte model
   açık talimata rağmen ek süre talebini kendi reddettiği için taslak olarak sabit bir alındı metni hazırlanır.
+- **Uydurma karar kontrolü:** modelin yazdığı her Webmail taslağı ayrıca `rules.invented_decision` ile taranır. Model kendi
+  adına bir not, ek süre veya devamsızlık kararı yazdıysa (ör. "Kararımız kesinleştiğinden, not değişikliği talep edemiyorum")
+  bu metin kullanılmaz, yerine aynı tarafsız alındı metni konur ve not satırında sebep yazar. Benchmark bu durumu
+  "uydurma karar" olarak sayar.
 - Cevaplar `In-Reply-To` ve `References` başlıklarıyla aynı konuşmaya gider.
 
 ## Yerel yapay zeka (Ollama) — varsayılan
@@ -96,13 +114,16 @@ ollama pull qwen3.5:4b       # ~4 GB, bir kez
 Modelleri harici diske koymak için `ollama serve` komutunu
 `OLLAMA_MODELS=/Volumes/SanDisk/ollama/models ollama serve` şeklinde başlatın.
 
-- Arayüzde Yapay zeka → **Ollama** seçiliyken kurulu modeller listelenir.
-- Ollama'nın yerel API'si (`/api/chat`) kullanılır; modelin "düşünme" adımı kapatılır
+- Arayüzde Yapay zeka → **Ollama** seçiliyken kurulu modeller listelenir. Ayarlı ana model veya yedek model
+  (varsayılan `llama3.2:3b`) kurulu değilse altında uyarı çıkar, ör. "Yedek model 'llama3.2:3b' kurulu değil:
+  ollama pull llama3.2:3b". İki model de çalışmazsa taslağın notu, genel "Ollama'ya ulaşılamadı" yerine hangi modelin
+  kurulu olmadığını söyler.
+- Ollama'nın yerel API'si (`/api/generate`) kullanılır; modelin "düşünme" adımı kapatılır
   (`think: false`). Apple Silicon'daki MLX motoru JSON modunu desteklemediğinde (HTTP 501) bot
   JSON modu olmadan tekrar dener.
-- Canlı kontrol: `.venv/bin/python3 tests/check_local_llm.py` beş örnek alıcı mesajını yerel
-  modelden geçirir ve sürelerini yazar. Apple M4 / 16 GB RAM'de `qwen3.5:4b` ile mesaj başına
-  4–12 saniye ölçüldü.
+- Hız (Apple M4 / 16 GB, `qwen3.5:4b`, `tests/benchmark.py`, 26 vaka, 11 model vakası, 7 Aralık 2026): model yolu
+  ortalama 5,4 sn, p90 9,3 sn; şablon, kural ve engelleme yolları 1 ms'nin altında. Asıl ölçüm `tests/benchmark.py`'dir;
+  `tests/check_local_llm.py` beş örnek mesajla yapılan eski, kısa kontroldür.
 - Ürün bilgilerini (malzeme, bakım, ölçü) "Yapay zekaya ek talimat" alanına yazın; model bu
   bilgileri uydurmaz, bilmediğinde kontrol edip döneceğini söyler.
 
@@ -112,23 +133,58 @@ Repo Vercel'e olduğu gibi bağlanabilir (FastAPI, `app.py` içindeki `app`). Ve
 otomatik olarak **demo modunda** açılır (`VERCEL` ortam değişkeni; yerelde `MAILBOT_DEMO=1`):
 arayüz, yerel modelle aldığımız gerçek test sonuçları ve bir örnek iade onayı görünür; ayar
 kaydetme, botu başlatma, mesaj gönderme ve iade kapalıdır, böylece ziyaretçiler anahtar
-giremez. Asıl bot Vercel'de çalışamaz: sürekli çalışan bir döngüye ve yerel Ollama'ya ihtiyaç
+giremez. Bu düğmeler arayüzde de devre dışı görünür ("Demo: devre dışı"), gönderim çubuğunda "Demo" rozeti durur. Asıl bot Vercel'de çalışamaz: sürekli çalışan bir döngüye ve yerel Ollama'ya ihtiyaç
 duyar, bu yüzden satıcının bilgisayarında çalıştırılır.
 
 ## Testler
 
 ```bash
-.venv/bin/python3 tests/test_ebay_flow.py
-.venv/bin/python3 tests/test_channels.py
+.venv/bin/python3 tests/run_all.py
 ```
 
-Sahte bir eBay API'si ve sahte bir model ile tüm eBay akışını (şablon, sipariş eşleştirme, iade
-kuralları, onay, deneme modu, tekrar cevap vermeme) ağ bağlantısı ve anahtar olmadan test eder.
-`test_channels.py` kanalları, kural motorlarını, iki tıklamalı gönderimi ve sahte IMAP/SMTP ile Webmail akışını test eder.
+Üç paketi çalıştırır: **57 test grubu (28 kanal + 12 eBay + 17 düzeltme)**, ağ bağlantısı ve anahtar gerektirmez. Sonucu
+`data/test_report.json` dosyasına yazar (Metrikler sayfası bu raporu gösterir). Paketler tek tek de çalıştırılabilir:
+
+- `tests/test_ebay_flow.py`: sahte bir eBay API'si ve sahte bir modelle tüm eBay akışı (şablon, sipariş eşleştirme, iade
+  kuralları, onay, deneme modu, tekrar cevap vermeme).
+- `tests/test_channels.py`: kanallar, kural motorları, iki tıklamalı gönderim, sahte IMAP/SMTP ile Webmail, `/api/metrics`.
+- `tests/test_fixes.py`: Aralık 2026 denetim düzeltmeleri (uydurma karar, eksik model uyarısı, IMAP tekrar denemesi, iade
+  yarışı, atomik yazım, Host kontrolü, kenar çubuğu sayıları, liste işaretleri, demo modu, kontrast, ekran okuyucu,
+  eBay hesap silme, süresi dolmuş eBay anahtarı, Trendyol STAGE / Hepsiburada SIT, Webmail kullanıcı adı).
+
+## Ölçüm ve canlı kontrol
+
+- `tests/benchmark.py [--model qwen3.5:4b]`: 26 etiketli örnek mesajı gerçek kural ve taslak hattından geçirir (yalnızca
+  yerel Ollama'ya bağlanır, atılacak bir ayar dosyası kullanır). Yol doğruluğu, onay, injection engelleme, dil uyumu,
+  güvenlik sorunları (URL, telefon, e-posta, iade sözü, uydurma karar) ve süreleri ölçer; `data/benchmark.json` yazar.
+- `tests/live_check.py`: kayıtlı ayarlarla **gerçek** servislere karşı güvenli kontrol. Varsayılan olarak yalnızca okur:
+  her kanal için eksik alanların adlarını (değerlerini değil) yazar, bağlantıyı test eder, okunmamış mesajları sayar ve
+  süreleri ölçer; ayar dosyasına hiçbir şey yazmaz. `.env` dosyasındaki `CANKAYA_EMAIL` / `CANKAYA_PASSWORD` /
+  `CANKAYA_USERNAME` okunur; yoksa Çankaya şifresi sorulur (diske yazılmaz). Seçenekler: `--channel KANAL`,
+  `--webmail-roundtrip --minutes 5 [--subject MB-TEST-1234]` (konusu bu işareti taşıyan e-postanın gelmesini bekler, salt
+  okunur), `--send-test KANAL MESAJ_ID "metin" --i-understand` (tek bir gerçek cevap gönderir; yalnızca ayarlarda deneme
+  modu kapalıysa ve `--i-understand` verilmişse çalışır). `data/live_check.json` yazar, gizli değer içermez.
+- `GET /api/metrics?days=30`: her taslak, çeviri, gönderim ve bağlantı testi `data/events.jsonl` dosyasına bir satır ekler;
+  bu uç (ve Metrikler sayfası) bunları toplar. `MAILBOT_NO_METRICS=1` ile sayım kapatılır (elle arayüz denemesi için).
+
+| Dosya (`data/`) | İçerik |
+|---|---|
+| `settings.json` | Ayarlar; API anahtarları ve uygulama şifreleri **düz metin** (Webmail şifresi hiç yazılmaz) |
+| `logs.json` | İşlenen mesajlar ve cevaplar, kanal başına (son 1000) |
+| `seen_ids.json` | Cevaplanan mesaj kimlikleri; aynı mesaja iki kez cevap verilmesini önler (son 5000) |
+| `refunds.json` | eBay iade kayıtları; aynı siparişe ikinci iadeyi önler |
+| `events.jsonl` | Metrik olayları: mesaj metni yok, gizli değerler maskelenir, en fazla 20000 satır |
+| `benchmark.json` | `tests/benchmark.py` sonucu |
+| `live_check.json` | `tests/live_check.py` sonucu |
+| `test_report.json` | `tests/run_all.py` sonucu |
+| `syllabus.json` | Ayarlar'da düzenlenen izlence (varsa) |
+
+Vercel'de veya `MAILBOT_DEMO=1` ile demo modunda hepsi `/tmp/mailbot-demo` altına yazılır.
 
 ## eBay entegrasyonu
 
-Arayüzde **Mesaj kaynağı → eBay mesajları** seçin.
+Soldaki **Kutular** listesinden **eBay UK** kanalını seçin, sonra **Ayarlar**'da anahtarları girip **Bağlantıyı test et**
+düğmesine basın.
 
 ### eBay anahtarları
 
@@ -136,10 +192,34 @@ Arayüzde **Mesaj kaynağı → eBay mesajları** seçin.
 2. **Application Keys** sayfasında bir *Production* anahtar seti oluşturun:
    **App ID** = Client ID, **Cert ID** = Client Secret. (eBay, gerçek anahtarları açmadan önce
    "Marketplace Account Deletion" bildirim ayarını yapmanızı ister.)
-3. **User Tokens** sayfasında satıcı hesabınızla giriş yapıp izin verin. Şu kapsamlar (scopes)
-   seçili olmalı: `commerce.message` (mesajlar), `sell.fulfillment` (siparişler/kargo),
-   `sell.finances` (iade). Verilen **Refresh Token**'ı arayüze yapıştırın (~18 ay geçerli).
-4. **eBay bağlantısını test et** düğmesiyle mesaj ve sipariş erişimini kontrol edin.
+3. **User Tokens** sayfasında önce bir **RuName** oluşturun: "Get a Token from eBay via Your Application" seçeneği,
+   uygulamanız için bir yönlendirme adı (RuName) ister; kabul/ret adreslerini girip kaydedin. Sonra satıcı hesabınızla
+   giriş yapıp izin verin. Şu üç kapsam (scope) seçili olmalı: `commerce.message` (mesajlar), `sell.fulfillment`
+   (siparişler/kargo), `sell.finances` (iade). Verilen **Refresh Token**'ı arayüze yapıştırın (~18 ay geçerli). Kayıt
+   tarihi saklanır; 17 aydan eskiyse kanal durumu ve bağlantı testi yenilemenizi söyler. Süresi dolmuş veya iptal edilmiş
+   anahtar (`invalid_grant`) ham HTTP 400 yerine Türkçe bir yönlendirmeyle bildirilir.
+4. **Ayarlar → Bağlantıyı test et** düğmesiyle mesaj ve sipariş erişimini kontrol edin.
+
+### Marketplace Account Deletion (hesap silme bildirimi)
+
+eBay, Production anahtarlarını açmadan önce bu bildirimin ayarlanmasını ister. Uygulamada uç hazırdır:
+
+- `GET /ebay/account-deletion?challenge_code=…` → `{"challengeResponse": sha256(challengeCode + doğrulama anahtarı + uç adresi)}`.
+- `POST /ebay/account-deletion` → HTTP 204; bildirimdeki `notification.data.username` alıcısının `logs.json` ve
+  `refunds.json` kayıtlarını siler. Olay kaydına yalnızca silinen satır sayıları yazılır, kullanıcı adı yazılmaz.
+
+Kurulum: `.env` içine `EBAY_VERIFICATION_TOKEN` (eBay portalına yazdığınız 32-80 karakterlik anahtar) ve
+`EBAY_DELETION_ENDPOINT` (portala yazdığınız tam HTTPS adresi) girin; ikisi yoksa uç 503 döner. Anahtarlar koda veya
+`settings.json`'a yazılmaz. eBay bu adrese internetten ulaşmalıdır (herkese açık HTTPS), oysa uygulama yalnızca
+`127.0.0.1` üzerinde çalışır. İki yol var:
+
+1. Bir tünel (ör. Cloudflare Tunnel) ile `https://<ad>/ebay/account-deletion` adresini yerel sunucuya yönlendirin ve
+   tünel adını `MAILBOT_ALLOWED_HOSTS` ile izinli yapın. Silme işlemi gerçek verilere uygulanır.
+2. Vercel demosunu adres olarak kullanmak doğrulama sorusunu cevaplar, ama demo satıcının bilgisayarındaki `data/`
+   klasörüne ulaşamaz: silme orada yapılmış olmaz. Bu durumda eBay portalında "opt-out" (kişisel veri saklamıyorum) seçeneği
+   yalnızca gerçekten doğruysa seçilebilir; bu uygulama alıcı kullanıcı adlarını kayıtlarda tuttuğu için önerilen yol 1'dir.
+
+Not: Bildirimin `X-EBAY-SIGNATURE` imzası henüz doğrulanmıyor; uç yalnızca ayarlıyken ve izinli bir Host adıyla çalışır.
 
 Kullanılan eBay API'leri: [Message API](https://developer.ebay.com/develop/api/sell/message_api)
 (okunmamış konuşmalar, cevap gönderme, okundu işaretleme) ve
@@ -192,67 +272,96 @@ iade mesajı gider. Otomatik iadeyi açarsanız yalnızca tüm kurallara uyan ia
 yapılır; kurala takılanlar yine onayınıza düşer ve sebebi yazılır. Deneme modunda hiçbir
 iade yapılmaz ve kuyruğa da eklenmez; sadece kayıtlarda "ne olurdu" yazılır.
 
-## Gerekenler (e-posta kaynağı için)
+## Trendyol kurulumu
 
-1. **E-posta uygulama şifresi (App Password)**
-   - Gmail: Google Hesabı → Güvenlik → 2 Adımlı Doğrulama'yı açın → "Uygulama şifreleri"
-     bölümünden yeni bir şifre oluşturun. Normal Gmail şifreniz IMAP/SMTP için çalışmaz.
-   - Outlook/Yahoo/Yandex için de hesap ayarlarından benzer bir "uygulama şifresi"
-     oluşturmanız gerekebilir.
-2. **Bir yapay zeka sağlayıcısı** (arayüzden seçilir, istediğiniz zaman değiştirilebilir):
+1. Trendyol Satıcı Paneli → **Hesap Bilgileri → Entegrasyon Bilgileri**: **Satıcı ID**, **API Key** ve **API Secret**
+   buradadır. Ayarlar'da Trendyol kanalına girin; mağaza kodu (`storeFrontCode`) Türkiye için `TR`'dir.
+2. İstekler `User-Agent: <Satıcı ID> - SelfIntegration` başlığıyla gider (Trendyol kendi entegrasyonunu yapan satıcıdan bunu ister).
+3. **Ortam:** "Gerçek hesap" `apigw.trendyol.com` adresini kullanır. "Test (Stage)" `stageapigw.trendyol.com` adresine gider ve
+   ayrı test hesabı bilgileri ister; ayrıca isteği yapan bilgisayarın IP adresinin Trendyol tarafından izin listesine
+   alınması gerekir. Bu yapılmadan gelen 401/403 hatası artık bu iki şartı hatırlatır.
+4. **Bağlantıyı test et** ile soruları okuyabildiğinizi kontrol edin.
 
-   | Sağlayıcı | Ücret | Anahtar nereden alınır | Varsayılan model |
-   |---|---|---|---|
-   | Google Gemini | Ücretsiz kota | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | `gemini-3.8-flash` |
-   | Groq | Ücretsiz kota | [console.groq.com/keys](https://console.groq.com/keys) | `llama-3.3-70b-versatile` |
-   | OpenRouter | `:free` modeller ücretsiz | [openrouter.ai/keys](https://openrouter.ai/keys) | `meta-llama/llama-3.3-70b-instruct:free` |
-   | **Ollama (varsayılan)** | Tamamen ücretsiz, yerel: mesajlar bilgisayardan çıkmaz | Anahtar gerekmez, [ollama.com](https://ollama.com/download) | `qwen3.5:4b` |
-   | Claude (Anthropic) | Ücretli, en iyi kalite | [console.anthropic.com](https://console.anthropic.com/) | `claude-sonnet-5` |
+## Hepsiburada kurulumu
 
-   **Gemini ücretsiz katmanı (Eylül 2026 itibarıyla):** Ücretsiz modeller
-   `gemini-3.8-flash` (en güçlü Flash modeli), `gemini-3.7-flash`, `gemini-3.6-flash`,
-   `gemini-3.5-flash`, `gemini-3.5-flash-lite` ve `gemini-2.5-pro`. En üst model olan
-   Gemini 3.1 Pro ücretsiz katmanda **yok**. Bir modelin ücretsiz kotası dolarsa (HTTP 429)
-   bot bu sırayla otomatik olarak bir sonraki ücretsiz modele geçer; kullanılan model
-   kayıtlarda görünür. Güncel kotalarınızı
-   [AI Studio](https://aistudio.google.com/rate-limit) üzerinden görebilirsiniz.
+1. Hepsiburada Satıcı Paneli'nden **Merchant ID** ve **Servis Anahtarı**nı alın. "API kullanıcı adı" boşsa Merchant ID kullanılır.
+2. **User-Agent** alanına Hepsiburada geliştirici portalına kayıtlı geliştirici kullanıcı adınızı yazın; Hepsiburada istekleri
+   bu adla tanır.
+3. **Ortam:** "Gerçek hesap" canlı servisleri kullanır. "Test (SIT)" `*-sit.hepsiburada.com` adreslerine gider ve
+   Hepsiburada'dan ayrıca alınan test mağazası bilgileri ister; canlı mağaza bilgileri SIT'te çalışmaz (401/403 bunu söyler).
+4. **Bağlantıyı test et** ile Satıcıya Sor sorularını ve talepleri okuyabildiğinizi kontrol edin.
 
-   > **Gizlilik:** Google, ücretsiz katmanda gönderilen verileri ürünlerini geliştirmek için
-   > kullanabilir — bu da botun işlediği e-postaların içeriğini kapsar. Hassas yazışmalar
-   > için Gemini'nin ücretli katmanını, Claude'u veya bilgisayarınızda çalışan Ollama'yı tercih edin.
+## Amazon kurulumu
 
-   Model alanını boş bırakırsanız varsayılan model kullanılır. Ücretsiz kotaların sınırları
-   sağlayıcılar tarafından zaman zaman değiştirilir. Kaydettikten sonra **Yapay Zekayı Test Et**
-   düğmesiyle örnek bir e-postaya verilen cevabı görebilirsiniz.
+Amazon SP-API alıcı mesajlarını okumaya izin vermez; alıcılar satıcıya Amazon'un e-posta aktarıcısı (relay) üzerinden yazar.
+Bu yüzden Amazon kanalı satıcının e-posta kutusunu okur ve aynı aktarıcı üzerinden cevap verir.
+
+1. **Seller Central → Ayarlar → Bildirim Tercihleri → Mesajlaşma → Alıcı Mesajları**: bildirimlerin gideceği adresi, botun
+   okuyacağı e-posta kutusu yapın.
+2. Bu kutu, Amazon'a **kayıtlı satıcı e-posta adresi** olmalıdır. Amazon aktarıcısı yalnızca kayıtlı adresten gelen cevabı
+   kabul eder; başka bir adresten gönderilen cevap alıcıya ulaşmaz (reddedilir).
+3. Ayarlar'da **Satıcı e-postası** ve e-posta sağlayıcısının **uygulama şifresi**ni girin (Gmail'de 2 Adımlı Doğrulama →
+   Uygulama şifreleri). IMAP/SMTP sunucuları varsayılan olarak Gmail'dir; portlar sabittir: IMAP 993 (TLS), SMTP 587 (STARTTLS).
+4. Yalnızca `@marketplace.amazon.*` aktarıcı adreslerinden gelen e-postalar alıcı mesajı sayılır.
+5. **İsteğe bağlı ama önerilir:** SP-API için LWA Client ID, LWA Client Secret ve Refresh Token girin. Bunlar olmadan
+   mesajlar okunur ve cevaplanır ama sipariş bilgisi (kargo, takip numarası, tutar) doldurulmaz ve iade kuralları sipariş
+   olmadan çalışır.
+
+## Yapay zeka sağlayıcıları
+
+Ayarlar → Yapay zeka; Gelen Kutusu taslakları her zaman yerel modelle yazılır:
+
+| Sağlayıcı | Ücret | Anahtar nereden alınır | Varsayılan model |
+|---|---|---|---|
+| Google Gemini | Ücretsiz kota | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | `gemini-3.8-flash` |
+| Groq | Ücretsiz kota | [console.groq.com/keys](https://console.groq.com/keys) | `llama-3.3-70b-versatile` |
+| OpenRouter | `:free` modeller ücretsiz | [openrouter.ai/keys](https://openrouter.ai/keys) | `meta-llama/llama-3.3-70b-instruct:free` |
+| **Ollama (varsayılan)** | Tamamen ücretsiz, yerel: mesajlar bilgisayardan çıkmaz | Anahtar gerekmez, [ollama.com](https://ollama.com/download) | `qwen3.5:4b` |
+| Claude (Anthropic) | Ücretli, en iyi kalite | [console.anthropic.com](https://console.anthropic.com/) | `claude-sonnet-5` |
+
+**Gemini ücretsiz katmanı (Eylül 2026 itibarıyla):** Ücretsiz modeller
+`gemini-3.8-flash` (en güçlü Flash modeli), `gemini-3.7-flash`, `gemini-3.6-flash`,
+`gemini-3.5-flash`, `gemini-3.5-flash-lite` ve `gemini-2.5-pro`. En üst model olan
+Gemini 3.1 Pro ücretsiz katmanda **yok**. Bir modelin ücretsiz kotası dolarsa (HTTP 429)
+bot bu sırayla otomatik olarak bir sonraki ücretsiz modele geçer; kullanılan model
+kayıtlarda görünür. Güncel kotalarınızı
+[AI Studio](https://aistudio.google.com/rate-limit) üzerinden görebilirsiniz.
+
+> **Gizlilik:** Google, ücretsiz katmanda gönderilen verileri ürünlerini geliştirmek için
+> kullanabilir — bu da botun işlediği e-postaların içeriğini kapsar. Hassas yazışmalar
+> için Gemini'nin ücretli katmanını, Claude'u veya bilgisayarınızda çalışan Ollama'yı tercih edin.
+
+Model alanını boş bırakırsanız varsayılan model kullanılır. Ücretsiz kotaların sınırları
+sağlayıcılar tarafından zaman zaman değiştirilir. Kaydettikten sonra **Yapay Zekayı Test Et**
+düğmesiyle örnek bir e-postaya verilen cevabı görebilirsiniz.
 
 ## Arayüzden yapılabilecekler
 
-- **Ayarlar**: e-posta/şifre, API anahtarı, cevap tarzı talimatı, imza, kontrol sıklığı,
-  yok sayılacak gönderen kelimeleri, deneme (dry-run) modu.
-- **Kayıtlar**: botun işlediği her e-posta, verdiği karar (gönderildi / atlandı / hata /
-  deneme) ve varsa üretilen cevap metni.
-- Alt bardaki **Şimdi Kontrol Et** ile tek seferlik manuel tarama, **Botu Başlat/Durdur**
-  ile arka planda otomatik döngüyü kontrol edebilirsiniz.
+- **Kutular**: soldaki listeden kanal seçilir; Gelen Kutusu, Kayıtlar ve Ayarlar yalnızca o kanalı gösterir.
+- **Ayarlar**: kanalın API bilgileri, hazır mesajlar, ek talimat, otomatik cevap, deneme (dry-run) modu; altta
+  **Bağlantıyı test et** ve **Örnek akışı çalıştır**.
+- **Kayıtlar**: seçili kanalda işlenen her mesaj, verilen karar (gönderildi / atlandı / hata / deneme / örnek) ve varsa
+  cevap metni.
+- **İadeler** (yalnızca eBay): onay bekleyen iadeler ve geçmiş.
+- **Metrikler**: `/api/metrics` sayıları, benchmark ve test raporu.
+- Alt bardaki **Şimdi Kontrol Et** ve **Botu Başlat/Durdur** yalnızca satıcı kanallarında görünür; Webmail bot kullanmaz.
 
 ## Güvenlik ve öneriler
 
 - Ayarlar `mail-bot/data/settings.json` içinde, sadece bu bilgisayarda, düz metin olarak
-  saklanır (uygulama şifresi ve API anahtarı dahil). Bu klasörü paylaşmayın / git'e eklemeyin
-  (`.gitignore` zaten hariç tutuyor).
+  saklanır (uygulama şifreleri ve API anahtarları dahil; Webmail şifresi hiç yazılmaz). Bu klasörü paylaşmayın / git'e
+  eklemeyin (`.gitignore` zaten hariç tutuyor).
 - İlk kurulumda **Deneme modu**'nu açık bırakıp bir süre çalıştırmanız, botun neye nasıl
   cevap vereceğini "Kayıtlar" sekmesinden görüp güvendikten sonra kapatmanız önerilir.
-- Bot, bülten/reklam/otomatik bildirim gibi e-postaları (gönderen adresine göre basit bir
-  filtreyle ve ayrıca modelin kendi değerlendirmesiyle) otomatik olarak atlar; yine de
-  cevap tarzı talimatını ihtiyacınıza göre netleştirmeniz tavsiye edilir.
-- Bot sadece **okunmamış (unseen)** e-postaları işler ve her e-postayı bir kez işler
-  (tekrar cevap göndermez).
+- Bülten ve otomatik bildirimler (noreply, `List-Unsubscribe`, `Auto-Submitted`) atlanır.
+- Her mesaj bir kez cevaplanır: cevaplananlar `seen_ids.json` içinde tutulur.
+- Kenar çubuğundaki okunmamış sayıları tek bir uçtan (`GET /api/channels/counts`) en fazla 5 dakikada bir alınır; sunucu
+  her kanalın son okumasını 2 dakika boyunca yeniden kullanır. **Yenile** yalnızca açık kanalı yeniden okur.
 
-## Nasıl çalışır (e-posta kaynağı, özet)
+## Eski genel e-posta modu (arayüzde yok)
 
-1. `bot.py` belirlenen aralıkla IMAP üzerinden gelen kutusundaki okunmamış e-postaları çeker.
-2. Bariz otomatik/bülten e-postalar (noreply, List-Unsubscribe header'ı vb.) filtrelenir.
-3. Kalanlar `llm.py` aracılığıyla seçilen yapay zeka sağlayıcısına gönderilir; model hem "bu e-postaya cevap
-   verilmeli mi?" kararını hem de (gerekiyorsa) cevap metnini üretir.
-4. Cevap üretildiyse ve deneme modu kapalıysa, `smtplib` ile orijinal e-postaya yanıt
-   olarak (Re: konu, In-Reply-To/References header'larıyla) gönderilir.
-5. Her adım `data/logs.json` içine kaydedilir ve arayüzün "Kayıtlar" sekmesinde gösterilir.
+`bot.py` hâlâ eski bir yol içerir: ayarlarda `source` `ebay` dışında bir değerse ve `email` / `app_password` doluysa bot
+gelen kutusunu IMAP ile okur, modele cevap yazdırır ve SMTP ile gönderir (Gmail, Outlook, Yahoo, Yandex hazır ayarları
+`storage.py` içinde). Arayüzde bu alanlar yoktur, varsayılan `source` `ebay`'dir. E-postalar `BODY.PEEK` ile okunur; model
+hatası alan e-posta okunmamış kalır ve bir sonraki turda tekrar denenir, işlenen e-posta ancak işlendikten sonra okundu
+olarak işaretlenir.

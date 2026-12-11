@@ -12,7 +12,7 @@ from datetime import datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 OUT_FILE = os.path.join(ROOT, "data", "test_report.json")
-SUITES = ("test_channels.py", "test_ebay_flow.py")
+SUITES = ("test_channels.py", "test_ebay_flow.py", "test_fixes.py")
 TIMEOUT = 600
 
 
