@@ -9,6 +9,7 @@ from email.mime.text import MIMEText
 from email.utils import make_msgid, parseaddr
 
 import metrics
+import rag
 from ebay import EbayProcessor, missing_ebay_config
 from llm import PARSE_FAILED, generate_reply, missing_config
 
@@ -142,6 +143,7 @@ class EmailBot:
         with self._check_lock:
             settings = self.storage.get_settings()
             self._set_status(last_check=time.strftime("%Y-%m-%d %H:%M:%S"))
+            rag.prune_history(settings)  # history_days applies even when history is switched off
             processed = sum(adapter.process_new() for adapter in self.channels)
             if settings.get("source") != "ebay":
                 return processed + self._check_imap(settings)

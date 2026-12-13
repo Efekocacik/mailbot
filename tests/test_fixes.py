@@ -22,6 +22,7 @@ from email.message import EmailMessage
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 sys.path.insert(0, ROOT)
+os.environ["MAILBOT_RAG_OFFLINE"] = "1"  # retrieval uses keyword search only: no Ollama in tests
 sys.path.insert(0, HERE)
 # Present but empty, so a real .env (loaded by app.py) can never put a real account into the tests.
 for name in ("CANKAYA_EMAIL", "CANKAYA_PASSWORD", "CANKAYA_USERNAME", "EBAY_VERIFICATION_TOKEN", "EBAY_DELETION_ENDPOINT"):

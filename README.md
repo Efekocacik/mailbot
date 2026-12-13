@@ -55,6 +55,8 @@ gelen istek (DNS rebinding) HTTP 400 alır. Başka bir ad gerekiyorsa (ör. eBay
 - `rules.py`: prompt injection filtresi ve `AcademicRuleEngine`; hepsi deterministik regex.
 - `llm.py`: sağlayıcılar ve yerel taslak zinciri (`qwen3.5:4b` → `llama3.2:3b` → etiketli hazır yedek metin).
 - `templates/index.html`: tek dosya arayüz (Tailwind, `public/static/tailwind.js` projeyle gelir, internetsiz çalışır).
+- `lexicon.json` / `lexicon.py`: Türkçe/İngilizce kök sözlüğü (yerel, düzenlenebilir veri): dil tespiti, kök ve ek
+  çözümleme, söz/karar duruşu (söz, yapıldı, ret, inceleniyor) ve ay, gün, sayı sözcükleri tek yerden okunur.
 - `syllabus.json`: örnek ders bilgileri. Ayarlar'da düzenlenen izlence `data/syllabus.json` dosyasına yazılır, repodaki örnek değişmez.
 
 Gelen Kutusu'ndaki taslaklar, seçili bulut sağlayıcısından bağımsız olarak yalnızca yerel modelle üretilir.
@@ -136,13 +138,58 @@ kaydetme, botu başlatma, mesaj gönderme ve iade kapalıdır, böylece ziyaret�
 giremez. Bu düğmeler arayüzde de devre dışı görünür ("Demo: devre dışı"), gönderim çubuğunda "Demo" rozeti durur. Asıl bot Vercel'de çalışamaz: sürekli çalışan bir döngüye ve yerel Ollama'ya ihtiyaç
 duyar, bu yüzden satıcının bilgisayarında çalıştırılır.
 
+## Bilgi bankası ve kişi geçmişi (RAG)
+
+Taslak yazılırken iki yerel kaynak aranır ve bulunanlar modele `KAYNAKLAR` bölümü olarak verilir (`rag.py`):
+
+- **Bilgi bankası (RAG 1):** `knowledge/` altındaki örnek belgeler (iade, kargo, SSS, ürün listesi, Çankaya için örnek
+  yönetmelik; hepsi **uydurma demo verisi**) ve Ayarlar'dan yüklenen `.md`, `.txt`, `.csv`, `.pdf` dosyaları
+  (`data/knowledge/`, en fazla 5 MB). Hangi kanalda kullanılacağını klasör adı (`data/knowledge/ebay/…`, yüklerken
+  seçilen kanal) belirler; klasör yoksa belge başındaki `channels:` satırı, o da yoksa tüm kanallar. Aynı adla yeniden
+  yüklenen belge eskisinin yerine geçer ve bu, yükleme mesajında söylenir. Arama hibrittir: yerel Ollama'daki `bge-m3` gömmeleri + BM25 (Türkçe/İngilizce
+  kökler), Reciprocal Rank Fusion ile birleşir; alakasız sorular kaynak getirmez. Ollama veya model yoksa yalnız BM25
+  çalışır (Ayarlar'da “Mod: BM25” ve `ollama pull bge-m3` ipucu görünür).
+- **Kişi geçmişi (RAG 3):** gelen mesaj açılınca veya taslak istenince, cevabımız ise yalnızca gerçekten (veya örnek
+  kayıtta simüle) gönderilince `data/rag/history.jsonl` dosyasına yazılır; deneme modu kaydedilmez. Arama yalnızca
+  **aynı kişinin aynı kanaldaki** mesajlarına bakar, başka müşterinin geçmişi asla kullanılmaz. Kişi, kanalın tekil
+  kimliğidir (e-posta adresi, eBay kullanıcı adı, Trendyol/Hepsiburada `customerId`); maskeli (`A*** K***`) veya ortak
+  (“Trendyol müşterisi”) adlarla gelen mesajlar hiç kaydedilmez ve aranmaz. Kayıt zamanı mesajın yazıldığı zamandır;
+  aynı mesaj yeniden açılınca saklama süresi baştan başlamaz.
+
+Taslakta: sistem istemine tek satır eklenir (kaynakları yalnızca bilgi için kullan, müşteriye kaynak adı yazma, cevap
+yoksa kontrol edip döneceğini söyle). Hiçbir şey bulunamazsa veya RAG kapalıysa istemler **bayt bayt aynı** kalır.
+Karar kilidi, injection engeli ve uydurma karar kontrolü eskisi gibi önce/sonra çalışır. Cevaptaki sayı, tarih, tutar
+ve numaralar mesajda, siparişte, kaynaklarda, adda veya imzada yoksa not satırına “Kaynakta olmayan bilgi: …,
+göndermeden kontrol edin” yazılır; metin değiştirilmez. Mesaj detayında taslağın altında “Kullanılan kaynaklar” açılır.
+Bulut sağlayıcı seçili eBay botuna kaynak veya geçmiş gönderilmez.
+
+**Gizlilik:** her şey bu bilgisayarda kalır. Geçmiş, sahibinin kararıyla maskelenmeden `history_days` (varsayılan 30)
+gün tutulur, sonra silinir (kayıt kapalıyken de: açılışta ve bot her turda eskileri siler); eBay hesap silme
+bildirimi o alıcının geçmişini de siler; kişi anahtarı gönderen adresinin/kimliğinin SHA-256 özetidir. Kayıtlı ayar anahtarları,
+“şifre: …/password is …/Şifrem 1234” değerleri ve kart numaraları `***` olarak yazılır. Ayarlar → “Müşteri ve öğrenci geçmişi”
+kartında kayıt açılıp kapatılır, süre değiştirilir ve “Geçmişi Sil” (sayfa içinde iki adımlı onay) ile hepsi silinir.
+Metrik olaylarında yalnız sayılar durur (`rag_mode`, `rag_kb`, `rag_history`, `rag_ms`, `rag_dropped`,
+`unsupported_facts`), kaynak adı veya metin yazılmaz.
+
+Uçlar: `GET /api/rag/status`, `POST /api/rag/reindex`, `GET|POST /api/rag/documents` (JSON `{name, content_b64,
+channel?}`), `DELETE /api/rag/documents/{ad}` (yalnız yüklenenler), `POST /api/rag/search` `{query, channel}`,
+`GET /api/rag/history/stats`, `POST /api/rag/history/clear` `{confirm: true}`.
+
+Arama kalitesi (gerçek `bge-m3` gerekir, `run_all` içinde değildir; Ollama'nın çalışıyor olması yeterli):
+
+```bash
+.venv/bin/python3 tests/rag_eval.py   # BM25 / vektör / hibrit için hit@1, hit@3, MRR; data/rag_eval.json yazar
+```
+
 ## Testler
 
 ```bash
 .venv/bin/python3 tests/run_all.py
 ```
 
-Üç paketi çalıştırır: **57 test grubu (28 kanal + 12 eBay + 17 düzeltme)**, ağ bağlantısı ve anahtar gerektirmez. Sonucu
+Sekiz paketi çalıştırır: **128 test grubu (28 kanal + 12 eBay + 18 düzeltme + 20 üslup + 9 sözlük + 17 metrik + 15 RAG
+çekirdeği + 9 RAG uygulaması)**, ağ bağlantısı, anahtar ve Ollama gerektirmez (`MAILBOT_RAG_OFFLINE=1`: arama yalnız
+BM25 ile çalışır). Sonucu
 `data/test_report.json` dosyasına yazar (Metrikler sayfası bu raporu gösterir). Paketler tek tek de çalıştırılabilir:
 
 - `tests/test_ebay_flow.py`: sahte bir eBay API'si ve sahte bir modelle tüm eBay akışı (şablon, sipariş eşleştirme, iade
@@ -151,6 +198,20 @@ duyar, bu yüzden satıcının bilgisayarında çalıştırılır.
 - `tests/test_fixes.py`: Aralık 2026 denetim düzeltmeleri (uydurma karar, eksik model uyarısı, IMAP tekrar denemesi, iade
   yarışı, atomik yazım, Host kontrolü, kenar çubuğu sayıları, liste işaretleri, demo modu, kontrast, ekran okuyucu,
   eBay hesap silme, süresi dolmuş eBay anahtarı, Trendyol STAGE / Hepsiburada SIT, Webmail kullanıcı adı).
+- `tests/test_tones.py`: üslup değiştirme (`tones.json`, bilgi koruma kontrolü, kural tabanlı dönüşüm, kelime farkı, API,
+  pazaryeri istemlerinin "warm" için değişmemesi).
+- `tests/test_lexicon.py`: kök sözlüğü (eşli TR/EN cümle derlemi, etiketli dil tespiti örnekleri, kontrolün anlam
+  karşılaştırması, rastgele Unicode ile çökmeme).
+- `tests/test_metrics.py`: `/api/metrics` hesapları sabit saatle (pencere, günlük kovalar, yüzdelikler, satır sırası),
+  yarım UTF-8 satırı, cevap dilinin metinden okunması, olaylarda metin ve gizli değer olmaması, eBay "cevap gerekmiyor"
+  kararı, `MAILBOT_NO_METRICS`, uç noktaların çakışmaması, RAG sayaçları.
+- `tests/test_rag.py`: `rag.py` çekirdeği (yükleyiciler, parçalama, artımlı dizin, BM25, kanal filtresi, alaka eşiği,
+  BM25'e düşme, injection, kişi geçmişi, istem bloğu, kaynakta olmayan bilgi).
+- `tests/test_rag_app.py`: uygulamaya bağlanmış RAG (kaynaklı taslak, kapalıyken aynı istem, not uyarısı, yükleme
+  denetimi ve yol aşımı, geçmişin yalnız gönderimde kaydı, silme, metrikler, eBay otomatik yolu, sayfa).
+- `tests/test_rag_fixes.py`: inceleme düzeltmeleri (maskeli Trendyol adıyla müşteriler arası geçmiş sızmaması, önek
+  çakışmalı alakasız soru, aralık/fiyat/yıl/para birimi kontrolü, şifre maskeleme, kayıt kapalıyken süre dolumu, mesaj
+  zamanı, yüklemede seçilen kanal ve üzerine yazma, eBay hesap silmede geçmiş, otomatik cevap uyarısı, sayfa).
 
 ## Ölçüm ve canlı kontrol
 
@@ -166,6 +227,9 @@ duyar, bu yüzden satıcının bilgisayarında çalıştırılır.
   modu kapalıysa ve `--i-understand` verilmişse çalışır). `data/live_check.json` yazar, gizli değer içermez.
 - `GET /api/metrics?days=30`: her taslak, çeviri, gönderim ve bağlantı testi `data/events.jsonl` dosyasına bir satır ekler;
   bu uç (ve Metrikler sayfası) bunları toplar. `MAILBOT_NO_METRICS=1` ile sayım kapatılır (elle arayüz denemesi için).
+  Olaylarda yalnız sayılar ve sabit adlar durur: cevabın dili metinden okunur (`text_language`, 40 karakterden kısa veya
+  belirsizse boş), üslup olayında modelin metninin neden kullanılmadığı `guard_reason` (none / guard / offline / injection /
+  parse) olarak yazılır; metinler ve kontrol ayrıntıları yazılmaz. Sayfadaki her kutuda "Nasıl hesaplanır?" açıklaması var.
 
 | Dosya (`data/`) | İçerik |
 |---|---|
@@ -178,6 +242,9 @@ duyar, bu yüzden satıcının bilgisayarında çalıştırılır.
 | `live_check.json` | `tests/live_check.py` sonucu |
 | `test_report.json` | `tests/run_all.py` sonucu |
 | `syllabus.json` | Ayarlar'da düzenlenen izlence (varsa) |
+| `knowledge/` | Ayarlar'dan yüklenen bilgi bankası belgeleri |
+| `rag/` | Vektör dizini (`kb_index.json`, `kb_manifest.json`) ve kişi geçmişi (`history.jsonl`, `history_days` gün) |
+| `rag_eval.json` | `tests/rag_eval.py` sonucu |
 
 Vercel'de veya `MAILBOT_DEMO=1` ile demo modunda hepsi `/tmp/mailbot-demo` altına yazılır.
 
@@ -344,6 +411,12 @@ düğmesiyle örnek bir e-postaya verilen cevabı görebilirsiniz.
   cevap metni.
 - **İadeler** (yalnızca eBay): onay bekleyen iadeler ve geçmiş.
 - **Metrikler**: `/api/metrics` sayıları, benchmark ve test raporu.
+- **Üslup değiştirme** (her kanal): cevap kartında üslup seçilir (Resmî, Sıcak, Samimi, Çok kısa, Özür dileyen) ve
+  **Üslubu Uygula** metni yerel modelle yeniden yazar; eklenen/silinen kelimeler gösterilir, **Geri Al** eski metni döndürür.
+  Modelin metni bir kontrolden geçer: sayı, tarih, tutar, sipariş/takip numarası, bağlantı veya e-posta düşerse ya da yeni
+  bir sayı, iade/indirim sözü veya karar eklenirse kullanılmaz; model kapalıysa veya metin kontrolü geçemezse kural tabanlı
+  yerel dönüşüm (selamlama ve kapanış değişimi, ifade değişimleri) uygulanır. Üslup metinleri `tones.json` dosyasındadır;
+  hitap mesajdaki addan, imza Webmail'de hocanın adından, pazaryerlerinde **Mağaza imzası** ayarından gelir.
 - Alt bardaki **Şimdi Kontrol Et** ve **Botu Başlat/Durdur** yalnızca satıcı kanallarında görünür; Webmail bot kullanmaz.
 
 ## Güvenlik ve öneriler

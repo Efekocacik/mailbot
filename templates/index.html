@@ -152,6 +152,25 @@
     .segmented { display: flex; gap: 2px; background: var(--surface-3); padding: 3px; border-radius: 10px; }
     .segmented button { flex: 1; padding: 6px 10px; border: 0; border-radius: 8px; background: transparent; font-size: 12.5px; font-weight: 600; color: var(--muted); cursor: pointer; white-space: nowrap; }
     .segmented button.active { background: var(--surface); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+    /* ---------- üslup değiştirme ---------- */
+    .tone-row { align-items: flex-end; }
+    .tone-row .tone-apply { display: flex; align-items: flex-end; }
+    .inline-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+    .inline-label select { width: auto; padding: 5px 9px; }
+    .diff-panel { margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; background: var(--surface); }
+    .diff-panel h3 { margin: 0 0 6px; }
+    .diff-body { white-space: pre-wrap; font-size: 13.5px; line-height: 1.65; overflow-wrap: anywhere; max-height: 280px; overflow: auto; }
+    .diff-body ins { background: var(--ok-soft); color: var(--ok); text-decoration: underline; text-underline-offset: 2px; border-radius: 3px; }
+    .diff-body del { background: var(--err-soft); color: var(--err); text-decoration: line-through; border-radius: 3px; }
+    .diff-panel .note-line .spacer { flex: 1; }
+    /* ---------- bilgi bankası (RAG) ---------- */
+    .sources-panel { margin-top: 10px; border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; background: var(--surface); font-size: 12.5px; }
+    .sources-panel summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+    .src-item { border-top: 1px solid var(--border); padding: 7px 0; overflow-wrap: anywhere; }
+    .src-item:first-of-type { border-top: 0; }
+    .src-item .src-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
+    .src-item .src-text { color: var(--muted); margin-top: 2px; white-space: pre-wrap; }
+    .confirm-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; padding: 8px 10px; border: 1px solid var(--err); border-radius: 9px; background: var(--err-soft); font-size: 12.5px; }
 
     /* ---------- cards / badges ---------- */
     .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 16px 18px; margin-bottom: 12px; }
@@ -407,8 +426,25 @@
               </label>
             </div>
             <div class="actions tight"><button class="btn" id="composeDraft" type="button">Asistan Yazsın</button>
-              <span class="msg">Üslup ve dil, mesaj taslağındaki seçimlerden alınır.</span></div>
+              <label class="inline-label">Üslup
+                <select id="composeTone" data-tone-select>
+                  <option value="formal">Resmî</option>
+                  <option value="warm">Sıcak</option>
+                  <option value="friendly">Samimi</option>
+                  <option value="short">Çok kısa</option>
+                  <option value="apologetic">Özür dileyen</option>
+                </select>
+              </label>
+              <button class="btn" id="composeRewrite" type="button">Üslubu Uygula</button>
+              <span class="msg">Dil, mesaj taslağındaki seçimden alınır.</span></div>
             <div class="row mt-3"><label class="full">Metin <textarea id="composeText" rows="10"></textarea></label></div>
+            <section class="diff-panel" id="composeDiffWrap" aria-labelledby="composeDiffTitle" hidden>
+              <h3 class="section-title" id="composeDiffTitle">Üslup değişiklikleri</h3>
+              <div class="diff-body" id="composeDiff"></div>
+              <div class="note-line"><span class="msg" id="composeDiffStats" role="status" aria-live="polite"></span>
+                <span class="spacer"></span><button class="btn small" id="composeUndo" type="button">Geri Al</button></div>
+            </section>
+            <div class="msg" id="composeRewriteMsg" role="status" aria-live="polite"></div>
             <div class="log-reason" id="composeNote"></div>
             <div class="send-bar">
               <span class="msg" id="composeMsg" role="status" aria-live="polite"></span><span class="spacer"></span>
@@ -479,13 +515,6 @@
                   </div>
                 </label>
                 <label id="ckTemplateWrap">Şablon <select id="ckTemplate"></select></label>
-                <label id="ckToneWrap" hidden>Üslup
-                  <select id="ckTone">
-                    <option value="formal">Resmî</option>
-                    <option value="short">Çok kısa</option>
-                    <option value="warm">Sıcak</option>
-                  </select>
-                </label>
                 <label id="ckLanguageWrap" hidden>Dil
                   <select id="ckLanguage">
                     <option value="auto">Gönderenin dili</option>
@@ -494,8 +523,34 @@
                   </select>
                 </label>
               </div>
+              <!-- every channel: the tone used by "Taslak Oluştur" and by "Üslubu Uygula" -->
+              <div class="row tone-row" id="toneRow">
+                <label id="ckToneWrap">Üslup
+                  <select id="ckTone" data-tone-select>
+                    <option value="formal">Resmî</option>
+                    <option value="warm">Sıcak</option>
+                    <option value="friendly">Samimi</option>
+                    <option value="short">Çok kısa</option>
+                    <option value="apologetic">Özür dileyen</option>
+                  </select>
+                </label>
+                <div class="tone-apply"><button class="btn" id="rewriteBtn" type="button"
+                  title="Metni seçili üsluba çevirir; sayılar, tarihler, tutarlar ve numaralar korunur">Üslubu Uygula</button></div>
+              </div>
               <textarea id="dReply" rows="9" placeholder="Taslak burada görünür; göndermeden önce düzenleyebilirsiniz."></textarea>
               <div class="note-line"><span id="dModelBadge"></span><span id="dNote"></span></div>
+              <div class="log-reason warn" id="dUnsupported" role="status" hidden></div>
+              <details class="sources-panel" id="dSourcesWrap" hidden>
+                <summary>Kullanılan kaynaklar <span class="muted" id="dSourcesCount"></span></summary>
+                <div id="dSources"></div>
+              </details>
+              <section class="diff-panel" id="dDiffWrap" aria-labelledby="dDiffTitle" hidden>
+                <h3 class="section-title" id="dDiffTitle">Üslup değişiklikleri</h3>
+                <div class="diff-body" id="dDiff"></div>
+                <div class="note-line"><span class="msg" id="dDiffStats" role="status" aria-live="polite"></span>
+                  <span class="spacer"></span><button class="btn small" id="dUndo" type="button">Geri Al</button></div>
+              </section>
+              <div class="msg mt-2" id="dRewriteMsg" role="status" aria-live="polite"></div>
               <div class="send-bar">
                 <button class="btn" id="draftBtn" type="button">Taslak Oluştur</button>
                 <button class="btn" id="dryRunBtn" type="button">Dry-Run Simülasyonu Yap</button>
@@ -599,7 +654,8 @@
             <textarea id="ebay_instructions" data-s rows="3" placeholder="Örn: Mağaza adımız Cozy Ceramics. Ürünlerimiz el yapımıdır."></textarea>
           </label>
         </div>
-        <p class="hint">eBay cevapları her zaman çok nazik ve sıcak bir İngiliz İngilizcesiyle yazılır.</p>
+        <p class="hint">eBay cevapları İngiliz İngilizcesiyle, varsayılan olarak çok nazik ve sıcak bir üslupla yazılır; üslubu
+          "Üslup ve imza" kartından değiştirebilirsiniz.</p>
       </div>
 
       <div class="card" data-channel="ebay">
@@ -746,6 +802,27 @@
       </div>
 
       <!-- ---------- ortak: pazaryerleri ---------- -->
+      <div class="card" data-channel="ebay trendyol hepsiburada amazon">
+        <h2>Üslup ve imza</h2>
+        <p class="hint">Taslaklar bu üslupla yazılır. Mesaj ekranında başka bir üslup seçip <strong>Üslubu Uygula</strong> ile
+          metni yeniden yazdırabilirsiniz; farklar kelime kelime gösterilir. Sayılar, tarihler, tutarlar, takip numaraları ve
+          bağlantılar hiçbir üslupta değişmez. Üslup metinleri proje klasöründeki <code>tones.json</code> dosyasındadır.
+          Bu ayarlar dört pazaryerinde ortaktır.</p>
+        <div class="row">
+          <label>Varsayılan üslup
+            <select id="marketplace_tone" data-s data-tone-select>
+              <option value="formal">Resmî</option>
+              <option value="warm">Sıcak</option>
+              <option value="friendly">Samimi</option>
+              <option value="short">Çok kısa</option>
+              <option value="apologetic">Özür dileyen</option>
+            </select>
+          </label>
+          <label>Mağaza imzası (isteğe bağlı; boşsa kapanışta isim olmaz)
+            <input type="text" id="shop_signature" data-s placeholder="Örn: Kupa Dünyası Ekibi"></label>
+        </div>
+      </div>
+
       <div class="card" data-channel="trendyol hepsiburada amazon">
         <h2>Cevaplar</h2>
         <p class="hint placeholders">Kargo sorularında siparişten doldurulur:
@@ -802,10 +879,12 @@
         <div class="row">
           <label class="full">Adınız ve unvanınız (imza) <input type="text" id="webmail_instructor" data-s placeholder="Dr. Ad Soyad"></label>
           <label>Varsayılan üslup
-            <select id="webmail_tone" data-s>
+            <select id="webmail_tone" data-s data-tone-select>
               <option value="formal">Resmî</option>
-              <option value="short">Çok kısa</option>
               <option value="warm">Sıcak</option>
+              <option value="friendly">Samimi</option>
+              <option value="short">Çok kısa</option>
+              <option value="apologetic">Özür dileyen</option>
             </select>
           </label>
           <label>Varsayılan dil
@@ -826,6 +905,72 @@
         <div class="actions tight">
           <button class="btn small" id="syllabusSave" type="button">İzlenceyi Kaydet</button>
           <span class="msg" id="syllabusMsg" role="status" aria-live="polite"></span>
+        </div>
+      </div>
+
+      <!-- ---------- bilgi bankası ve geçmiş (her kanal) ---------- -->
+      <div class="card" id="ragCard">
+        <h2>Bilgi Bankası (RAG)</h2>
+        <p class="hint">Taslak yazılırken mağaza belgeleri (iade, kargo, SSS, ürünler) ve yönetmelik bu bilgisayarda aranır;
+          bulunan parçalar yerel modele “KAYNAKLAR” olarak verilir. Gömmeler yerel Ollama'dan gelir, hiçbir şey buluta gitmez.
+          Ollama veya gömme modeli yoksa yalnızca anahtar kelime araması (BM25) kullanılır.</p>
+        <p class="msg" id="ragStatus" role="status" aria-live="polite">Durum yükleniyor…</p>
+        <div class="row mt-3">
+          <label>Gömme modeli (Ollama) <input type="text" id="rag_embed_model" data-s placeholder="bge-m3"></label>
+        </div>
+        <div class="section-title mt">Belgeler</div>
+        <div class="overflow-x-auto" id="ragDocs"><p class="empty">Yükleniyor…</p></div>
+        <div class="row mt-3">
+          <label>Belge yükle (.md, .txt, .csv, .pdf; en fazla 5 MB) <input type="file" id="ragFile" accept=".md,.txt,.csv,.pdf"></label>
+          <label>Hangi kanal için
+            <select id="ragUploadChannel">
+              <option value="">Tüm kanallar (veya dosyadaki channels: satırı)</option>
+            </select>
+          </label>
+        </div>
+        <div class="actions tight">
+          <button class="btn small" id="ragUploadBtn" type="button">Yükle</button>
+          <button class="btn small" id="ragReindexBtn" type="button">Yeniden Dizinle</button>
+          <span class="msg" id="ragMsg" role="status" aria-live="polite"></span>
+        </div>
+        <div class="section-title mt">Arama testi</div>
+        <div class="row">
+          <label class="full">Soru <input type="text" id="ragQuery" maxlength="1000" placeholder="Örn. Kupa bulaşık makinesinde yıkanabilir mi?"></label>
+          <label>Kanal <select id="ragSearchChannel"><option value="">Tüm belgeler</option></select></label>
+        </div>
+        <div class="actions tight">
+          <button class="btn small" id="ragSearchBtn" type="button">Ara</button>
+          <span class="msg" id="ragSearchMsg" role="status" aria-live="polite"></span>
+        </div>
+        <div id="ragHits"></div>
+      </div>
+
+      <div class="card" id="historyCard">
+        <h2>Müşteri ve öğrenci geçmişi</h2>
+        <p class="hint">Gelen mesajlar (açılınca veya taslak istenince) ve gerçekten gönderilen cevaplar, kişi başına bu
+          bilgisayarda saklanır ve aynı kişinin aynı kanaldaki yeni mesajına taslak yazılırken kullanılır; başka bir kişinin
+          geçmişi asla kullanılmaz. Metin maskelenmeden tutulur; şifreler, kayıtlı anahtarlar ve kart numaraları
+          <code>***</code> olarak yazılır. Süresi dolan kayıtlar silinir. Deneme modundaki gönderimler kaydedilmez.</p>
+        <div class="row mt-3">
+          <label class="switch-label">
+            <span>Taslaklarda bilgi bankasını kullan</span>
+            <label class="switch"><input type="checkbox" id="rag_enabled" data-s><span class="slider"></span></label>
+          </label>
+          <label class="switch-label">
+            <span>Kişi geçmişini kaydet ve kullan</span>
+            <label class="switch"><input type="checkbox" id="history_enabled" data-s><span class="slider"></span></label>
+          </label>
+          <label>Saklama süresi (gün) <input type="number" id="history_days" data-s min="1" max="365" step="1" value="30"></label>
+        </div>
+        <p class="msg" id="historyStats" role="status" aria-live="polite"></p>
+        <div class="actions tight">
+          <button class="btn small" id="historyClearBtn" type="button">Geçmişi Sil</button>
+          <span class="msg" id="historyMsg" role="status" aria-live="polite"></span>
+        </div>
+        <div class="confirm-row" id="historyConfirm" hidden>
+          <span id="historyConfirmText">Tüm kişi geçmişi kalıcı olarak silinecek. Bu işlem geri alınamaz.</span>
+          <button class="btn small" id="historyConfirmYes" type="button">Evet, kalıcı olarak sil</button>
+          <button class="btn small" id="historyConfirmNo" type="button">Vazgeç</button>
         </div>
       </div>
 
@@ -1132,6 +1277,7 @@ function showView(name) {
   if (name === "settings" && currentChannel === "cankaya") loadSyllabus();
   if (name === "refunds") loadRefunds();
   if (name === "metrics") loadMetrics();
+  if (name === "settings") loadRag();
 }
 const showTab = showView;
 
@@ -1212,8 +1358,36 @@ async function loadSettings() {
   updateProviderUI();
   $("inboxDryRun").checked = !!s.dry_run;
   updateDryIndicators();
-  $("ckTone").value = s.webmail_tone || "formal";
+  applyToneDefault();
+  setTone($("composeTone"), s.webmail_tone || "formal");
   $("ckLanguage").value = s.webmail_language || "auto";
+}
+
+// ---- üslup ----------------------------------------------------------------------
+// The tone lists come from tones.json through /api/tones; the static options stay when that call fails.
+let toneList = []; // /api/tones, also used by the metrics card
+
+async function loadTones() {
+  let list = [];
+  try {
+    list = (await (await fetch("/api/tones")).json()).tones || [];
+  } catch (e) { /* statik seçenekler kalır */ }
+  if (!list.length) return;
+  toneList = list;
+  document.querySelectorAll("select[data-tone-select]").forEach((sel) => {
+    const value = sel.value;
+    sel.innerHTML = list.map((t) => `<option value="${escapeHtml(t.key)}">${escapeHtml(t.label_tr)}</option>`).join("");
+    setTone(sel, value);
+  });
+}
+
+function setTone(select, key) {
+  if ([...select.options].some((o) => o.value === key)) select.value = key;
+}
+
+// The reply card's tone starts at the channel's default: webmail_tone for Webmail, marketplace_tone elsewhere.
+function applyToneDefault() {
+  setTone($("ckTone"), currentChannel === "cankaya" ? settingsCache.webmail_tone || "formal" : settingsCache.marketplace_tone || "warm");
 }
 
 function updateDryIndicators() {
@@ -1239,6 +1413,7 @@ async function saveSettings() {
   if (!data.ok) throw new Error(data.message || "Kaydedilemedi");
   await loadSettings();
   await loadChannels();
+  if (currentView === "settings") loadRag(); // RAG status and history stats follow the saved switches
 }
 
 $("saveBtn").addEventListener("click", async () => {
@@ -1601,6 +1776,7 @@ function applyChannel() {
   $("proofTitle").textContent = `${label}: çalıştığını göster`;
   $("proofMsg").textContent = "";
   $("proofSteps").innerHTML = "";
+  applyToneDefault();
   if (!isMail && mailFilter && ["course", "other"].includes(mailFilter)) mailFilter = "";
   if (isMail && mailFilter === "refund") mailFilter = "";
 }
@@ -1795,6 +1971,7 @@ function setDetailMode(mode) {
 
 function closeMessage() {
   currentMessage = null;
+  renderSources(null);
   if (detailMode === "message") setDetailMode("empty");
   disarmSend();
   document.querySelectorAll(".inbox-item.active").forEach((x) => x.classList.remove("active"));
@@ -1831,6 +2008,8 @@ async function openMessage(id, moveFocus = true) {
   $("dTranslateNote").textContent = "";
   $("dTranslation").hidden = true;
   $("dReply").value = "";
+  renderSources(null);
+  replyRewriter.clear();
   const channel = currentChannel;
   const data = await (await fetch(channelUrl("/" + encodeURIComponent(id)))).json();
   if (channel !== currentChannel) return;
@@ -1939,6 +2118,40 @@ $("studentsBtn").addEventListener("click", () => {
 $("studentsClose").addEventListener("click", () => setDetailMode(currentMessage ? "message" : "empty"));
 $("studentsDays").addEventListener("change", loadStudents);
 
+// ---- kullanılan kaynaklar (draft) ---------------------------------------------------------
+const RAG_MODE_LABELS = { hybrid: "hibrit (vektör + BM25)", bm25: "BM25 (anahtar kelime)", vector: "vektör", off: "kapalı", none: "arama yok" };
+
+function ragModeLabel(mode) {
+  return RAG_MODE_LABELS[mode] || mode || "";
+}
+
+// d: a draft response or null (clears). Every text is escaped; only the wrappers are markup.
+function renderSources(d) {
+  const src = (d && d.sources) || {};
+  const kb = src.kb || [], hist = src.history || [], facts = (d && d.unsupported_facts) || [];
+  const warn = facts.length ? `⚠ Kaynakta olmayan bilgi: ${facts.join(", ")} — göndermeden kontrol edin.` : "";
+  const wrap = $("dSourcesWrap");
+  wrap.hidden = !(kb.length || hist.length);
+  // With no hits the panel stays closed, so its note (dropped instruction-like text, unreadable index) goes here.
+  const lone = wrap.hidden && src.note ? `Kaynaklar: ${src.note}` : "";
+  $("dUnsupported").hidden = !(warn || lone);
+  $("dUnsupported").textContent = [warn, lone].filter(Boolean).join(" · ");
+  if (wrap.hidden) {
+    wrap.open = false;
+    $("dSources").innerHTML = "";
+    $("dSourcesCount").textContent = "";
+    return;
+  }
+  $("dSourcesCount").textContent = `(${kb.length} belge · ${hist.length} geçmiş · ${ragModeLabel(src.mode)} · ${num(src.ms)} ms)`;
+  const kbHtml = kb.map((h) => `<div class="src-item"><div class="src-head"><span class="badge accent">${escapeHtml(h.id)}</span>
+      <strong>${escapeHtml(h.title)}</strong>${h.section ? `<span class="muted">› ${escapeHtml(h.section)}</span>` : ""}
+      <span class="log-time">${escapeHtml(h.source)}</span></div><div class="src-text">${escapeHtml(h.snippet)}</div></div>`).join("");
+  const histHtml = hist.map((h) => `<div class="src-item"><div class="src-head"><span class="badge sample">${escapeHtml(h.id)}</span>
+      <strong>${escapeHtml(h.direction === "in" ? "Kişi yazdı" : "Biz cevapladık")}</strong><span class="log-time">${escapeHtml(h.date)}</span>
+      ${h.subject ? `<span class="muted">${escapeHtml(h.subject)}</span>` : ""}</div><div class="src-text">${escapeHtml(h.snippet)}</div></div>`).join("");
+  $("dSources").innerHTML = kbHtml + histHtml + (src.note ? `<p class="log-reason">${escapeHtml(src.note)}</p>` : "");
+}
+
 function modelBadge(d) {
   if (d.source === "blocked") return '<span class="badge error">Engellendi · injection</span>';
   if (d.simulated) return `<span class="badge dry_run">Model çevrimdışı · yedek metin</span>`;
@@ -1957,6 +2170,7 @@ $("draftBtn").addEventListener("click", async () => {
   disarmSend();
   $("dModelBadge").innerHTML = "";
   $("dNote").textContent = "Taslak hazırlanıyor…";
+  renderSources(null);
   const id = currentMessage.id, channel = currentChannel;
   const stale = () => !currentMessage || currentMessage.id !== id || currentChannel !== channel;
   try {
@@ -1968,8 +2182,12 @@ $("draftBtn").addEventListener("click", async () => {
     });
     if (stale()) return; // another message was opened while the model was writing: never put this draft there
     $("dReply").value = d.text || "";
+    replyRewriter.reset();
     $("dModelBadge").innerHTML = modelBadge(d);
-    $("dNote").textContent = [d.model && `Model: ${d.model}`, d.note].filter(Boolean).join(" · ");
+    // The unsupported-facts warning gets its own line below; the note keeps the rest.
+    const note = String(d.note || "").replace(/\s*Kaynakta olmayan bilgi:.*$/, "");
+    $("dNote").textContent = [d.model && `Model: ${d.model}`, note].filter(Boolean).join(" · ");
+    renderSources(d);
   } catch (e) {
     if (!stale()) $("dNote").textContent = "Taslak oluşturulamadı: " + e.message;
   } finally {
@@ -1993,6 +2211,95 @@ $("summaryBtn").addEventListener("click", async () => {
 });
 
 $("dReply").addEventListener("input", disarmSend);
+
+// ---- Üslubu Uygula: one flow for the reply card and the new-email form ----------------
+function renderDiff(el, ops) {
+  // Every piece of text is escaped; only the <ins>/<del> wrappers are markup.
+  el.innerHTML = (ops || []).map((o) => o.op === "insert" ? `<ins>${escapeHtml(o.text)}</ins>`
+    : o.op === "delete" ? `<del>${escapeHtml(o.text)}</del>` : escapeHtml(o.text)).join("");
+}
+
+function rewriteSummary(d) {
+  const stats = d.stats || { added: 0, removed: 0 };
+  const how = d.source === "llm" ? `Model: ${d.model}` : d.source === "rule" ? "Kural tabanlı yerel dönüşüm" : "Değişiklik yok";
+  return [`+${stats.added} kelime, −${stats.removed} kelime`, how, d.source === "llm" ? "" : d.note].filter(Boolean).join(" · ");
+}
+
+// ids: box, btn, tone, wrap, diff, stats, undo, msg. opts: disarm(), language(), target() -> {url, stale()} or null.
+function makeToneRewriter(ids, opts) {
+  const box = $(ids.box);
+  let previous = null;
+  let seq = 0; // only the latest request may write the status line
+  const reset = () => {
+    previous = null;
+    $(ids.wrap).hidden = true;
+    $(ids.diff).innerHTML = "";
+    $(ids.stats).textContent = "";
+  };
+  // Another message or a closed form: drop the diff and the status line, and ignore any answer still on its way.
+  const clear = () => {
+    seq++;
+    reset();
+    $(ids.msg).textContent = "";
+  };
+  box.addEventListener("input", reset); // an edited text makes the diff stale
+  $(ids.undo).addEventListener("click", () => {
+    if (previous == null) return;
+    box.value = previous;
+    reset();
+    opts.disarm();
+    flash($(ids.msg), "Önceki metin geri yüklendi.", true);
+    box.focus();
+  });
+  $(ids.btn).addEventListener("click", async () => {
+    const text = box.value;
+    if (!text.trim()) return flash($(ids.msg), "Önce bir metin yazın veya taslak oluşturun.", false);
+    const target = opts.target();
+    if (!target) return;
+    const btn = $(ids.btn);
+    const mine = ++seq;
+    btn.disabled = true;
+    flash($(ids.msg), "Üslup uygulanıyor…", undefined, 0);
+    try {
+      const d = await postJson(target.url, { text, tone: $(ids.tone).value, language: opts.language() });
+      if (mine !== seq || target.stale()) { // another message was opened meanwhile: never put this text there
+        if (mine === seq) $(ids.msg).textContent = "";
+        return;
+      }
+      if (!d.ok) return flash($(ids.msg), d.note || d.message || "Üslup uygulanamadı.", false, 0);
+      if (box.value !== text) return flash($(ids.msg), "Metin bu sırada değişti: üslup uygulanmadı, tekrar deneyin.", false, 0);
+      box.value = d.text;
+      opts.disarm();
+      previous = text;
+      renderDiff($(ids.diff), d.diff);
+      $(ids.stats).textContent = rewriteSummary(d);
+      $(ids.wrap).hidden = false;
+      flash($(ids.msg), d.source === "unchanged" ? "Metin zaten bu üslupta." : "Üslup uygulandı: göndermeden önce farkları kontrol edin.",
+        d.source === "unchanged" ? undefined : true);
+    } catch (e) {
+      if (mine === seq && !target.stale()) flash($(ids.msg), "Üslup uygulanamadı: " + e.message, false, 0);
+      else if (mine === seq) $(ids.msg).textContent = "";
+    } finally {
+      btn.disabled = false;
+    }
+  });
+  return { reset, clear };
+}
+
+const replyRewriter = makeToneRewriter(
+  { box: "dReply", btn: "rewriteBtn", tone: "ckTone", wrap: "dDiffWrap", diff: "dDiff", stats: "dDiffStats", undo: "dUndo", msg: "dRewriteMsg" },
+  {
+    disarm: disarmSend,
+    language: () => (currentChannel === "cankaya" ? $("ckLanguage").value : "auto"),
+    target: () => {
+      if (!currentMessage) return null;
+      const id = currentMessage.id, channel = currentChannel;
+      return {
+        url: channelUrl(`/${encodeURIComponent(id)}/rewrite`),
+        stale: () => !currentMessage || currentMessage.id !== id || currentChannel !== channel,
+      };
+    },
+  });
 
 $("dryRunBtn").addEventListener("click", async () => {
   if (!currentMessage) return;
@@ -2064,7 +2371,7 @@ document.querySelectorAll("#ckMode button").forEach((b) => {
       x.setAttribute("aria-pressed", x === b ? "true" : "false");
     });
     $("ckTemplateWrap").hidden = ckMode !== "template";
-    $("ckToneWrap").hidden = $("ckLanguageWrap").hidden = ckMode === "template";
+    $("ckLanguageWrap").hidden = ckMode === "template"; // the tone row stays: a template can be restyled too
   });
 });
 
@@ -2083,12 +2390,16 @@ async function openCompose() {
   if (currentView !== "inbox") showView("inbox");
   if (currentChannel !== "cankaya") await selectChannel("cankaya");
   setDetailMode("compose");
+  composeRewriter.clear();
   setPane("detail");
   $("composeTo").focus();
 }
 
 $("composeBtn").addEventListener("click", () => openCompose());
-$("composeClose").addEventListener("click", () => setDetailMode(currentMessage ? "message" : "empty"));
+$("composeClose").addEventListener("click", () => {
+  composeRewriter.clear();
+  setDetailMode(currentMessage ? "message" : "empty");
+});
 ["composeTo", "composeSubject", "composeText"].forEach((id) => $(id).addEventListener("input", disarmCompose));
 
 $("composeDraft").addEventListener("click", async () => {
@@ -2098,14 +2409,23 @@ $("composeDraft").addEventListener("click", async () => {
   $("composeNote").textContent = "Asistan yazıyor…";
   try {
     const d = await postJson("/api/cankaya/compose/draft", {
-      ...composeFields(), instruction: $("composeInstruction").value, tone: $("ckTone").value, language: $("ckLanguage").value,
+      ...composeFields(), instruction: $("composeInstruction").value, tone: $("composeTone").value, language: $("ckLanguage").value,
     });
-    if (d.text) $("composeText").value = d.text;
+    if (d.text) {
+      $("composeText").value = d.text;
+      composeRewriter.reset();
+    }
     $("composeNote").textContent = [d.simulated ? "Model çevrimdışı: yedek metin" : d.model && `Model: ${d.model}`, d.note].filter(Boolean).join(" · ");
   } finally {
     btn.disabled = false;
   }
 });
+
+const composeRewriter = makeToneRewriter(
+  { box: "composeText", btn: "composeRewrite", tone: "composeTone", wrap: "composeDiffWrap", diff: "composeDiff",
+    stats: "composeDiffStats", undo: "composeUndo", msg: "composeRewriteMsg" },
+  { disarm: disarmCompose, language: () => $("ckLanguage").value,
+    target: () => ({ url: "/api/cankaya/compose/rewrite", stale: () => detailMode !== "compose" }) });
 
 $("composeSend").addEventListener("click", async () => {
   if (!composeToken) {
@@ -2162,6 +2482,191 @@ async function loadTemplates() {
     templates.map((t) => `<option value="${escapeHtml(t.id)}">${escapeHtml(t.label)}</option>`).join("");
 }
 
+// ---- bilgi bankası ve geçmiş (Ayarlar) ----------------------------------------------------
+const ORIGIN_LABELS = { sample: "örnek", uploaded: "yüklenen" };
+let ragSeq = 0;
+
+function channelLabel(key) {
+  return ((channels || []).find((c) => c.key === key) || {}).label || key;
+}
+
+function fileSize(bytes) {
+  const n = Number(bytes) || 0;
+  return n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : n >= 1024 ? `${Math.round(n / 1024)} KB` : `${n} B`;
+}
+
+function ragStatusLine(st) {
+  if (!st) return "";
+  const when = st.indexed_at ? longDate(st.indexed_at) : "henüz dizinlenmedi";
+  const parts = [`Mod: ${st.mode === "hybrid" ? "hibrit" : "BM25"}`, `${num(st.docs)} belge / ${num(st.chunks)} parça`,
+    `gömme modeli: ${st.embed_model || "-"}`, `son dizinleme: ${when}`];
+  if (st.rag_enabled === false) parts.push("taslaklarda kapalı");
+  return parts.join(" · ") + (st.note ? ` — ${st.note}` : "") + ((st.errors || []).length ? ` — okunamayan: ${st.errors.join("; ")}` : "");
+}
+
+function fillChannelSelect(select, keys) {
+  const keep = select.value;
+  const first = select.options[0] ? select.options[0].outerHTML : "";
+  select.innerHTML = first + keys.map((k) => `<option value="${escapeHtml(k)}">${escapeHtml(channelLabel(k))}</option>`).join("");
+  if ([...select.options].some((o) => o.value === keep)) select.value = keep;
+}
+
+function renderRagDocs(docs) {
+  if (!docs.length) {
+    $("ragDocs").innerHTML = '<p class="empty">Belge yok.</p>';
+    return;
+  }
+  $("ragDocs").innerHTML = `<table class="tbl"><thead><tr><th>Belge</th><th>Kaynak</th><th>Kanallar</th>
+    <th class="num">Parça</th><th class="num">Boyut</th><th></th></tr></thead><tbody>${docs.map((d) => `
+    <tr><td><strong>${escapeHtml(d.title)}</strong><br><span class="log-time">${escapeHtml(d.source)}</span></td>
+      <td><span class="badge ${d.origin === "uploaded" ? "accent" : "sample"}">${escapeHtml(ORIGIN_LABELS[d.origin] || d.origin)}</span></td>
+      <td>${escapeHtml((d.channels || []).map(channelLabel).join(", ") || "-")}</td>
+      <td class="num">${num(d.chunks)}</td><td class="num">${escapeHtml(fileSize(d.size))}</td>
+      <td>${d.deletable ? `<button class="btn small" type="button" data-rag-delete="${escapeHtml(d.name)}">Sil</button>` : ""}</td></tr>`).join("")}
+    </tbody></table>`;
+  // Two clicks in the page: the first arms the button for 5 seconds, the second deletes.
+  $("ragDocs").querySelectorAll("[data-rag-delete]").forEach((btn) => btn.addEventListener("click", async () => {
+    if (!btn.dataset.armed) {
+      btn.dataset.armed = "1";
+      btn.textContent = "Emin misiniz? Sil";
+      btn.classList.add("armed");
+      setTimeout(() => { if (btn.isConnected) { delete btn.dataset.armed; btn.textContent = "Sil"; btn.classList.remove("armed"); } }, 5000);
+      return;
+    }
+    btn.disabled = true;
+    try {
+      const res = await fetch(`/api/rag/documents/${encodeURIComponent(btn.dataset.ragDelete)}`, { method: "DELETE" });
+      const data = await res.json();
+      flash($("ragMsg"), data.message, !!data.ok);
+    } catch (e) {
+      flash($("ragMsg"), "Silinemedi: " + e.message, false);
+    }
+    loadRag();
+  }));
+}
+
+async function loadRag() {
+  const seq = ++ragSeq;
+  try {
+    const d = await (await fetch("/api/rag/documents")).json();
+    if (seq !== ragSeq) return; // an older answer must not overwrite a newer one
+    $("ragStatus").textContent = ragStatusLine(d.status);
+    fillChannelSelect($("ragUploadChannel"), d.channels || []);
+    fillChannelSelect($("ragSearchChannel"), d.channels || []);
+    renderRagDocs(d.documents || []);
+  } catch (e) {
+    if (seq === ragSeq) $("ragStatus").textContent = "Bilgi bankası durumu okunamadı: " + e.message;
+  }
+  loadHistoryStats();
+}
+
+async function loadHistoryStats() {
+  try {
+    const h = await (await fetch("/api/rag/history/stats")).json();
+    const range = h.oldest ? ` · ${String(h.oldest).slice(0, 10)} – ${String(h.newest).slice(0, 10)}` : "";
+    $("historyStats").textContent = `${num(h.entries)} kayıt · ${num(h.people)} kişi · son ${num(h.days)} gün${range}` +
+      (h.enabled ? "" : " · kayıt kapalı");
+    $("historyConfirmText").textContent = `Tüm kişi geçmişi (${num(h.entries)} kayıt) kalıcı olarak silinecek. Bu işlem geri alınamaz.`;
+  } catch (e) {
+    $("historyStats").textContent = "Geçmiş bilgisi okunamadı.";
+  }
+}
+
+function readFileBase64(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",", 2)[1] || "");
+    reader.onerror = () => reject(reader.error || new Error("Dosya okunamadı"));
+    reader.readAsDataURL(file);
+  });
+}
+
+$("ragUploadBtn").addEventListener("click", async () => {
+  const file = $("ragFile").files[0];
+  if (!file) return flash($("ragMsg"), "Önce bir dosya seçin.", false);
+  if (file.size > 5 * 1024 * 1024) return flash($("ragMsg"), "Dosya 5 MB'tan büyük.", false);
+  $("ragUploadBtn").disabled = true;
+  flash($("ragMsg"), "Yükleniyor ve dizinleniyor…", undefined, 0);
+  try {
+    const data = await postJson("/api/rag/documents", { name: file.name, content_b64: await readFileBase64(file),
+      channel: $("ragUploadChannel").value });
+    flash($("ragMsg"), data.message, !!data.ok, 0);
+    if (data.ok) $("ragFile").value = "";
+  } catch (e) {
+    flash($("ragMsg"), "Yüklenemedi: " + e.message, false);
+  } finally {
+    $("ragUploadBtn").disabled = false;
+  }
+  loadRag();
+});
+
+$("ragReindexBtn").addEventListener("click", async () => {
+  $("ragReindexBtn").disabled = true;
+  flash($("ragMsg"), "Dizinleniyor…", undefined, 0);
+  try {
+    const data = await postJson("/api/rag/reindex");
+    flash($("ragMsg"), data.message || "", !!data.ok);
+  } catch (e) {
+    flash($("ragMsg"), "Dizinlenemedi: " + e.message, false);
+  } finally {
+    $("ragReindexBtn").disabled = false;
+  }
+  loadRag();
+});
+
+let ragSearchSeq = 0;
+async function ragSearch() {
+  const query = $("ragQuery").value.trim();
+  if (!query) return flash($("ragSearchMsg"), "Bir soru yazın.", false);
+  const seq = ++ragSearchSeq;
+  $("ragSearchBtn").disabled = true;
+  flash($("ragSearchMsg"), "Aranıyor…", undefined, 0);
+  try {
+    const d = await postJson("/api/rag/search", { query, channel: $("ragSearchChannel").value });
+    if (seq !== ragSearchSeq) return;
+    if (!d.ok) {
+      $("ragHits").innerHTML = "";
+      return flash($("ragSearchMsg"), d.message, false, 0);
+    }
+    flash($("ragSearchMsg"), `${d.hits.length} sonuç · ${ragModeLabel(d.mode)} · ${num(d.ms)} ms${d.note ? " · " + d.note : ""}`, true, 0);
+    $("ragHits").innerHTML = d.hits.length ? d.hits.map((h, i) => `<div class="src-item"><div class="src-head">
+        <span class="badge accent">${i + 1}</span><strong>${escapeHtml(h.title)}</strong>
+        ${h.section ? `<span class="muted">› ${escapeHtml(h.section)}</span>` : ""}
+        <span class="log-time">${escapeHtml(h.source)} · skor ${escapeHtml(h.score)}${h.vector_score != null ? ` · kosinüs ${escapeHtml(Number(h.vector_score).toFixed(3))}` : ""}${h.bm25_coverage != null ? ` · BM25 kapsama ${escapeHtml(Number(h.bm25_coverage).toFixed(2))}` : ""}</span>
+      </div><div class="src-text">${escapeHtml(h.snippet)}</div></div>`).join("")
+      : '<p class="empty">İlgili belge bulunamadı: taslakta kaynak kullanılmaz.</p>';
+  } catch (e) {
+    if (seq === ragSearchSeq) flash($("ragSearchMsg"), "Aranamadı: " + e.message, false);
+  } finally {
+    if (seq === ragSearchSeq) $("ragSearchBtn").disabled = false;
+  }
+}
+$("ragSearchBtn").addEventListener("click", ragSearch);
+$("ragQuery").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ragSearch(); } });
+
+// "Geçmişi Sil": two steps inside the page (no confirm()).
+$("historyClearBtn").addEventListener("click", () => {
+  $("historyConfirm").hidden = false;
+  $("historyConfirmNo").focus();
+});
+$("historyConfirmNo").addEventListener("click", () => {
+  $("historyConfirm").hidden = true;
+  $("historyClearBtn").focus();
+});
+$("historyConfirmYes").addEventListener("click", async () => {
+  $("historyConfirmYes").disabled = true;
+  try {
+    const data = await postJson("/api/rag/history/clear", { confirm: true });
+    flash($("historyMsg"), data.message, !!data.ok, 0);
+  } catch (e) {
+    flash($("historyMsg"), "Silinemedi: " + e.message, false);
+  } finally {
+    $("historyConfirmYes").disabled = false;
+    $("historyConfirm").hidden = true;
+  }
+  loadHistoryStats();
+});
+
 // ---- metrikler ------------------------------------------------------------------
 let metricsDays = 30;
 
@@ -2210,27 +2715,122 @@ async function loadMetrics() {
   wireChart(box, m.daily || []);
 }
 
-function kpi(label, value, sub) {
-  return `<div class="kpi"><div class="k-label">${escapeHtml(label)}</div><div class="k-value">${escapeHtml(value)}</div><div class="k-sub">${escapeHtml(sub || "")}</div></div>`;
+// Every number carries its definition: as a tooltip and as visible text behind "Nasıl hesaplanır?".
+function helpBox(text) {
+  return `<details class="hint"><summary>Nasıl hesaplanır?</summary>${escapeHtml(text)}</details>`;
+}
+
+function kpi(label, value, sub, help) {
+  return `<div class="kpi"${help ? ` title="${escapeHtml(help)}"` : ""}><div class="k-label">${escapeHtml(label)}</div><div class="k-value">${escapeHtml(value)}</div><div class="k-sub">${escapeHtml(sub || "")}</div>${help ? helpBox(help) : ""}</div>`;
+}
+
+function rateWithN(rate, n, min = 0) {
+  return n != null && n < min ? "—" : pct(rate);
+}
+
+function spreadText(s) {
+  return s && s.count ? `ort. ${duration(s.avg)} · p50 ${duration(s.p50)} · p90 ${duration(s.p90)} · ${num(s.count)} ölçüm` : "ölçüm yok";
+}
+
+const HELP = {
+  drafts: "Pano, otomatik yol ve yeni e-posta formunda üretilen cevaplar: model, şablon, yedek metin ve karar kilidi. Injection yüzünden engellenen mesajlar ve “cevap gerekmiyor” kararları sayılmaz. “Taslak Oluştur” her basışta yeni taslak sayılır.",
+  model: "Model taslağı ÷ (model taslağı + yedek metin). Yedek yerel model cevap verdiyse de “model” sayılır. Otomatik yoldaki model hataları bu orana değil Hata sayısına girer.",
+  latency: "Yalnız modelin yazdığı taslaklar (tür: model): isteğin başından taslağın hazır olmasına kadar geçen süre. p50 ve p90 en yakın sıra yöntemiyle hesaplanır. Uydurma kararı yakalanan taslaklar ve çevrimdışı tespit süresi aşağıda ayrı gösterilir.",
+  sent: "Durumu “gönderildi” olan cevaplar. Başarı = gönderildi ÷ (gönderildi + başarısız). Deneme modu ve örnek veri gönderimleri burada sayılmaz; Yol ve gönderim kartında görünür.",
+  injection: "Komut benzeri ifade içerdiği için modele hiç verilmeyen mesajlar (pano taslağı). eBay otomatik yolunda injection yalnız iade önerisini kapatır; o mesajlar burada sayılmaz.",
+  language: "Cevap metninin dili yerel sözlükle (lexicon.json) okunur ve istenen dille, o yoksa mesajın diliyle karşılaştırılır. 40 karakterden kısa veya dili belirsiz metinler hesaba girmez. 5’ten az ölçümde oran gösterilmez. “İstenen dil” eski orandır: yalnız istenen dil ile mesajın dilini karşılaştırır, cevap metnine bakmaz.",
+  errors: "ok=false olan her olay. Sistem hatası = toplam − bağlantı testleri (kullanıcının çalıştırdığı testler arıza sayılmaz). Başarısız bir gönderim hem “Gönderim” hem burada sayılır.",
+  coverage: "Kayıt dosyasındaki en eski olayın tarihi. Dosya en fazla 20.000 satır tutar; sınıra ulaşıldıysa daha eski olaylar silinmiştir ve uzun aralıklar eksik olabilir.",
+  tones: "Model: yerel model yazdı ve olgu kontrolünden geçti. Kural: model kullanılamadı (çevrimdışı, injection, ayrıştırılamayan cevap veya olgu kontrolü reddi) ve kural tabanlı dönüşüm uygulandı. Değişmedi: metin zaten bu üsluptaydı. Ret: yalnız olgu kontrolünün reddettiği model metinleri; çevrimdışı ve injection ayrı sayılır. Metinler ve kontrol ayrıntıları kaydedilmez, yalnız sayılar.",
+  routes: "Taslak: o yoldan üretilen cevaplar (Taslak kutusuyla aynı tanım). Gönderim: o yoldaki her gönderim denemesi, durumu ne olursa olsun (gönderildi, deneme, örnek, başarısız, atlandı). Kayıtta yolu olmayan eski olaylar Pano sayılır.",
+  decisions: "Otomatik yolda modelin “cevap gerekmiyor” dediği mesajlar ve modelin cevabının ayrıştırılamadığı durumlar. Bunlar taslak sayılmaz.",
+  rag: "Bilgi bankası araması yapılan taslaklar (pano ve otomatik yol; şablon, karar kilidi ve engellenen mesajlarda arama yapılmaz). Kaynaklı taslak: en az bir belge veya geçmiş parçası bulunan taslak. Belge ve geçmiş isabeti: taslaklara verilen parça sayılarının toplamı. Süre: yalnız arama süresi (gömme dahil), ortalama ve p90 en yakın sıra yöntemiyle. Kaynakta olmayan bilgi: cevapta mesajda, siparişte, kaynaklarda, adda veya imzada geçmeyen sayı, tarih, tutar veya numara bulunan taslaklar. Atılan parça: talimat benzeri ifade içerdiği için modele verilmeyen parçalar. Kayıtta yalnız sayılar tutulur; kaynak adı veya metin tutulmaz.",
+  benchmark: "tests/benchmark.py çıktısı (data/benchmark.json). Genel gecikme şablon ve engellenen yolları da içerir (≈0 ms); modelin gerçek hızı için LLM gecikmesine bakın.",
+};
+
+const ROUTE_LABELS = { dashboard: "Pano", auto: "Otomatik", compose: "Yeni e-posta", live_check: "Canlı kontrol" };
+const SEND_STATUS_LABELS = { sent: "Gönderildi", dry_run: "Deneme", simulated: "Örnek", failed: "Başarısız", skipped: "Atlandı", other: "Diğer" };
+const ERROR_TYPE_LABELS = { fetch: "Gelen kutusu", check: "Bağlantı testi", send: "Gönderim", error: "Otomatik yol", rewrite: "Üslup", other: "Diğer" };
+
+function coverageLine(c) {
+  if (!c || !c.oldest_ts) return "";
+  const since = new Date(c.oldest_ts);
+  const day = Number.isNaN(since.getTime()) ? String(c.oldest_ts).slice(0, 10) : since.toLocaleDateString("tr-TR");
+  return `<p class="hint" title="${escapeHtml(HELP.coverage)}">Kayıtlar ${escapeHtml(day)} tarihinden beri · bu aralıkta ${num(c.events_in_window)} olay · dosyada ${num(c.total_lines)} satır${c.truncated ? ' · <span class="msg err">Kayıt sınırına ulaşıldı: daha eski olaylar silinmiş olabilir.</span>' : ""}</p>`;
+}
+
+function toneCard(rw) {
+  const byTone = (rw && rw.by_tone) || {};
+  const keys = [...toneList.map((t) => t.key), ...Object.keys(byTone).filter((k) => !toneList.some((t) => t.key === k))];
+  const label = (k) => (toneList.find((t) => t.key === k) || {}).label_tr || k;
+  const rows = keys.map((k) => {
+    const r = byTone[k] || { count: 0, llm: 0, rule: 0, unchanged: 0, guarded: 0 };
+    return `<tr><td>${escapeHtml(label(k))}</td><td class="num">${num(r.count)}</td><td class="num">${num(r.llm)}</td><td class="num">${num(r.rule)}</td><td class="num">${num(r.unchanged)}</td><td class="num">${num(r.guarded)}</td></tr>`;
+  }).join("");
+  const g = (rw && rw.guard_reasons) || {}, src = (rw && rw.source) || {};
+  return `<div class="card"><h2 title="${escapeHtml(HELP.tones)}">Üslup (yeniden yazım)</h2>
+    <div class="overflow-x-auto"><table class="tbl"><thead><tr><th>Üslup</th><th class="num">Toplam</th><th class="num">Model</th><th class="num">Kural</th><th class="num">Değişmedi</th><th class="num">Ret</th></tr></thead>
+    <tbody>${rows || '<tr><td colspan="6" class="muted">Bu aralıkta üslup değişikliği yok</td></tr>'}</tbody></table></div>
+    <p class="hint">Kural tabanlı: ${num(src.rule)} · modelin metni kullanılmadı: model yok ${num(g.offline)} · injection ${num(g.injection)} · ayrıştırılamadı ${num(g.parse)} · olgu kontrolü reddi ${num(g.guard)}${g.unknown ? ` · sebebi kayıtsız eski olay ${num(g.unknown)}` : ""}</p>
+    ${helpBox(HELP.tones)}</div>`;
+}
+
+function ragCard(g) {
+  g = g || {};
+  const modes = g.modes || {};
+  const modeText = Object.keys(modes).filter((k) => modes[k]).map((k) => `${ragModeLabel(k)} ${num(modes[k])}`).join(" · ") || "veri yok";
+  return `<div class="card"><h2 title="${escapeHtml(HELP.rag)}">RAG (bilgi bankası ve geçmiş)</h2>
+    <div class="mini-stats"><span>Aramalı taslak <b>${num(g.drafts)}</b></span><span>Kaynaklı taslak <b>${num(g.drafts_with_sources)}</b></span>
+      <span>Belge isabeti <b>${num(g.kb_hits)}</b></span><span>Geçmiş isabeti <b>${num(g.history_hits)}</b></span></div>
+    <div class="mini-stats"><span>Arama süresi ort. <b>${g.avg_ms == null ? "—" : escapeHtml(duration(g.avg_ms))}</b></span>
+      <span>p90 <b>${g.p90_ms == null ? "—" : escapeHtml(duration(g.p90_ms))}</b></span>
+      <span>Kaynakta olmayan bilgi içeren taslak <b>${num(g.unsupported_drafts)}</b></span><span>Atılan parça <b>${num(g.dropped_injection)}</b></span></div>
+    <p class="hint">Mod: ${escapeHtml(modeText)}</p>
+    ${helpBox(HELP.rag)}</div>`;
+}
+
+function routeCard(m) {
+  const routes = m.routes || {}, st = m.sends_by_status || {}, d = m.decisions || {};
+  const rows = Object.keys(ROUTE_LABELS).map((k) => `<tr><td>${escapeHtml(ROUTE_LABELS[k])}</td><td class="num">${num((routes[k] || {}).drafts)}</td><td class="num">${num((routes[k] || {}).sends)}</td></tr>`).join("");
+  const statuses = Object.keys(SEND_STATUS_LABELS).map((k) => `<span>${escapeHtml(SEND_STATUS_LABELS[k])} <b>${num(st[k])}</b></span>`).join("");
+  return `<div class="card"><h2 title="${escapeHtml(HELP.routes)}">Yol ve gönderim</h2>
+    <table class="tbl"><thead><tr><th>Yol</th><th class="num">Taslak</th><th class="num">Gönderim</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="mini-stats" style="margin-top:10px">${statuses}</div>
+    <div class="mini-stats" title="${escapeHtml(HELP.decisions)}"><span>Cevap gerekmiyor kararı <b>${num(d.no_reply)}</b></span><span>Ayrıştırılamayan model cevabı <b>${num(d.parse_failed)}</b></span></div>
+    ${helpBox(HELP.routes + " " + HELP.decisions)}</div>`;
 }
 
 function renderMetrics(m) {
-  const t = m.totals || {}, r = m.rates || {}, l = m.latency_ms || {};
-  const nothing = !t.messages_seen && !t.drafts && !t.sent && !t.errors && !t.translations && !t.dry_runs;
-  const head = `<p class="hint">Son ${num(m.window_days)} gün · oluşturulma: ${escapeHtml(longDate(m.generated_at))} · Sayılar yalnızca kaydedilmiş olaylardan hesaplanır.</p>`;
+  const t = m.totals || {}, r = m.rates || {}, l = m.latency_ms || {}, n = m.rates_n || {};
+  const byKind = l.by_kind || {}, lm = byKind.model || l;
+  // Every recorded event counts (decisions and connection tests too), not only the totals in the tiles.
+  const dec = m.decisions || {};
+  const nothing = m.coverage ? !m.coverage.events_in_window
+    : !t.messages_seen && !t.drafts && !t.sent && !t.errors && !t.translations && !t.dry_runs && !t.rewrites && !dec.no_reply && !dec.parse_failed;
+  const head = `<p class="hint">Son ${num(m.window_days)} gün · oluşturulma: ${escapeHtml(longDate(m.generated_at))} · Sayılar yalnızca kaydedilmiş olaylardan hesaplanır.</p>` + coverageLine(m.coverage);
+  const langN = n.reply_language_ok_rate;
+  const eb = m.errors_by_type || {};
+  const errorParts = Object.keys(ERROR_TYPE_LABELS).filter((k) => eb[k]).map((k) => `${ERROR_TYPE_LABELS[k]} ${num(eb[k])}`).join(" · ");
   const tiles = `<div class="kpis">
-    ${kpi("Taslak", num(t.drafts), `model ${num(t.drafts_model)} · şablon ${num(t.drafts_template)} · yedek ${num(t.drafts_fallback)}`)}
-    ${kpi("Model başarı oranı", pct(r.model_success_rate), r.fallback_rate == null ? "veri yok" : `yedek metne düşme ${pct(r.fallback_rate)}`)}
-    ${kpi("Ortalama süre", duration(l.avg), l.count ? `p50 ${duration(l.p50)} · p90 ${duration(l.p90)} · ${num(l.count)} ölçüm` : "ölçüm yok")}
-    ${kpi("Gönderilen", num(t.sent), `başarısız ${num(t.send_failed)} · başarı ${pct(r.send_success_rate)}`)}
-    ${kpi("Engellenen injection", num(t.blocked_injection), "modele verilmeyen mesaj")}
-    ${kpi("Dil uyumu", pct(r.language_match_rate), "cevap, gönderenin dilinde")}
+    ${kpi("Taslak", num(t.drafts), `model ${num(t.drafts_model)} · şablon ${num(t.drafts_template)} · yedek ${num(t.drafts_fallback)}`, HELP.drafts)}
+    ${kpi("Model başarı oranı", pct(r.model_success_rate), r.fallback_rate == null ? "veri yok" : `yedek metne düşme ${pct(r.fallback_rate)} · n ${num(n.model_success_rate)}`, HELP.model)}
+    ${kpi("Model süresi", duration(lm.avg), lm.count ? `p50 ${duration(lm.p50)} · p90 ${duration(lm.p90)} · ${num(lm.count)} ölçüm` : "ölçüm yok", HELP.latency)}
+    ${kpi("Gönderilen", num(t.sent), `başarısız ${num(t.send_failed)} · başarı ${pct(r.send_success_rate)}`, HELP.sent)}
+    ${kpi("Engellenen injection", num(t.blocked_injection), "modele verilmeyen mesaj", HELP.injection)}
+    ${kpi("Cevap dili", rateWithN(r.reply_language_ok_rate, langN, 5), `cevap metninde ölçülen · n ${num(langN || 0)} · istenen dil ${pct(r.language_match_rate)}`, HELP.language)}
   </div>
   <div class="mini-stats">
     <span>Görülen mesaj <b>${num(t.messages_seen)}</b></span><span>Çeviri <b>${num(t.translations)}</b></span>
     <span>Dry-run <b>${num(t.dry_runs)}</b></span><span>Karar kilidi <b>${num(t.drafts_decision_locked)}</b></span>
-    <span>Hata <b>${num(t.errors)}</b></span><span>En uzun süre <b>${escapeHtml(duration(l.max))}</b></span>
-  </div>`;
+    <span>Üslup değişikliği <b>${num(t.rewrites)}</b></span>
+    <span title="${escapeHtml(HELP.errors)}">Hata <b>${num(t.errors)}</b> (sistem ${num(t.system_errors)}${errorParts ? ` · ${escapeHtml(errorParts)}` : ""})</span>
+    <span>En uzun model süresi <b>${escapeHtml(duration(lm.max))}</b></span>
+  </div>
+  <div class="mini-stats">
+    <span>Uydurma karar yakalanan taslak süresi <b>${escapeHtml(spreadText(byKind.guarded))}</b></span>
+    <span>Çevrimdışı tespit süresi (yedek metin) <b>${escapeHtml(spreadText(byKind.fallback))}</b></span>
+  </div>
+  ${helpBox(HELP.errors)}`;
   const chans = (m.channels || []).map((c) => {
     const lc = c.last_check;
     const check = lc ? `<span class="badge ${lc.ok ? "sent" : "error"}">${lc.ok ? "✓ Başarılı" : "✗ Başarısız"}</span>
@@ -2240,25 +2840,44 @@ function renderMetrics(m) {
   }).join("");
   const channelCard = `<div class="card"><h2>Kanallar</h2><div class="overflow-x-auto"><table class="tbl">
     <thead><tr><th>Kanal</th><th class="num">Mesaj</th><th class="num">Taslak</th><th class="num">Gönderilen</th><th class="num">Hata</th><th>Son bağlantı testi</th></tr></thead>
-    <tbody>${chans || '<tr><td colspan="6" class="muted">Kanal verisi yok</td></tr>'}</tbody></table></div></div>`;
+    <tbody>${chans || '<tr><td colspan="6" class="muted">Kanal verisi yok</td></tr>'}</tbody></table></div>
+    ${helpBox("Mesaj: gelen kutusunda görülen farklı mesajlar (yenilemek sayıyı artırmaz). Taslak ve Gönderilen yukarıdaki kutularla aynı tanım. Son bağlantı testi: o kanal için zamanı en yeni test.")}</div>`;
   const models = (m.models || []).map((x) => `<tr><td>${escapeHtml(x.model)}</td><td class="num">${num(x.drafts)}</td><td class="num">${escapeHtml(duration(x.avg_ms))}</td></tr>`).join("");
   const modelCard = `<div class="card"><h2>Modeller</h2><table class="tbl"><thead><tr><th>Model</th><th class="num">Taslak</th><th class="num">Ort. süre</th></tr></thead>
-    <tbody>${models || '<tr><td colspan="3" class="muted">Bu aralıkta model çağrısı yok</td></tr>'}</tbody></table></div>`;
-  return head + (nothing ? `<div class="notice" style="margin:0 0 12px">Bu aralıkta kayıtlı olay yok. Taslak oluşturun, “Örnek akışı çalıştır” veya bağlantı testi yapın; sayılar burada görünür.</div>` : "")
-    + tiles + `<div class="card"><h2>Günlük taslak ve gönderim</h2>${chartHtml(m.daily || [])}</div>`
-    + channelCard + `<div class="two-col">${modelCard}${reportCard("Benchmark", m.benchmark, "data/benchmark.json")}</div>`
+    <tbody>${models || '<tr><td colspan="3" class="muted">Bu aralıkta model çağrısı yok</td></tr>'}</tbody></table>
+    ${helpBox("Modelin adı kayıtlı her taslak, uydurma kararı yakalananlar dahil. “offline-dummy”: model kapalıyken yazılan etiketli yedek metin; süresi çevrimdışı tespit süresidir.")}</div>`;
+  return head + (nothing ? `<div class="notice" style="margin:0 0 12px">Bu aralıkta kayıtlı olay yok. Taslak oluşturun veya “Örnek akışı çalıştır”ı kullanın; sayılar burada görünür.</div>` : "")
+    + tiles + `<div class="card"><h2>Günlük taslak, gönderim ve hata</h2>${chartHtml(m.daily || [])}</div>`
+    + `<div class="two-col">${toneCard(m.rewrites)}${routeCard(m)}</div>`
+    + ragCard(m.rag)
+    + channelCard + `<div class="two-col">${modelCard}${reportCard("Benchmark", m.benchmark, "data/benchmark.json", true)}</div>`
     + reportCard("Test raporu", m.tests, "data/test_report.json");
 }
 
 // Benchmark and test reports have no fixed shape: scalar fields (and those under "summary", where the
-// benchmark keeps its accuracy numbers) become a summary, the rest stays as JSON.
-function reportCard(title, data, file) {
+// benchmark keeps its accuracy numbers) become a summary, the rest stays as JSON. For the benchmark the model
+// and the date come first, with why the model was unavailable, before the list is cut.
+const BENCH_FIRST = ["model", "generated_at", "model_available", "model_note", "fallback_model", "fallback_available"];
+const BENCH_HIDDEN = ["llm_latency_avg_s", "llm_latency_p90_s"];  // shown on their own line above the summary
+const BENCH_LABELS = { latency_avg_s: "latency_avg_s (tüm yollar)", latency_p50_s: "latency_p50_s (tüm yollar)", latency_p90_s: "latency_p90_s (tüm yollar)" };
+
+function reportCard(title, data, file, bench = false) {
   if (data == null) return `<div class="card"><h2>${escapeHtml(title)}</h2><p class="empty">Rapor yok (<code>${escapeHtml(file)}</code> bulunamadı).</p></div>`;
   const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
   const scalarsOf = (o) => Object.entries(o).filter(([, v]) => v == null || ["string", "number", "boolean"].includes(typeof v));
-  const scalars = isObj(data) ? [...(isObj(data.summary) ? scalarsOf(data.summary) : []), ...scalarsOf(data)].slice(0, 20) : [];
-  const summary = scalars.length ? `<div class="mini-stats">${scalars.map(([k, v]) => `<span>${escapeHtml(k)} <b>${escapeHtml(typeof v === "number" ? num(v) : String(v))}</b></span>`).join("")}</div>` : "";
-  return `<div class="card"><h2>${escapeHtml(title)}</h2>${summary}
+  let scalars = isObj(data) ? [...(isObj(data.summary) ? scalarsOf(data.summary) : []), ...scalarsOf(data)] : [];
+  if (bench) {
+    const rank = (k) => (BENCH_FIRST.includes(k) ? BENCH_FIRST.indexOf(k) : BENCH_FIRST.length);
+    scalars = scalars.filter(([k, v]) => !BENCH_HIDDEN.includes(k) && !(BENCH_FIRST.includes(k) && (v == null || v === "")));
+    scalars = scalars.map((e, i) => [e, i]).sort((a, b) => rank(a[0][0]) - rank(b[0][0]) || a[1] - b[1]).map(([e]) => e);
+  }
+  scalars = scalars.slice(0, bench ? 30 : 20);
+  const s = isObj(data) && isObj(data.summary) ? data.summary : {};
+  const llm = bench && (s.llm_latency_avg_s != null || s.llm_latency_p90_s != null)
+    ? `<p class="hint">Model gecikmesi (yalnız LLM yolları): ort. <b>${escapeHtml(num(s.llm_latency_avg_s))} sn</b> · p90 <b>${escapeHtml(num(s.llm_latency_p90_s))} sn</b></p>` : "";
+  const label = (k) => (bench && BENCH_LABELS[k]) || k;
+  const summary = scalars.length ? `<div class="mini-stats">${scalars.map(([k, v]) => `<span>${escapeHtml(label(k))} <b>${escapeHtml(typeof v === "number" ? num(v) : String(v))}</b></span>`).join("")}</div>` : "";
+  return `<div class="card"><h2>${escapeHtml(title)}</h2>${llm}${summary}${bench ? helpBox(HELP.benchmark) : ""}
     <details class="hint"><summary>Ham rapor</summary><div class="json-box">${escapeHtml(JSON.stringify(data, null, 2))}</div></details></div>`;
 }
 
@@ -2280,9 +2899,9 @@ function chartHtml(daily) {
   if (!daily.length) return '<p class="empty">Günlük veri yok.</p>';
   const { w, h, left, right, top, bottom } = CHART;
   const pw = w - left - right, ph = h - top - bottom;
-  const max = niceMax(Math.max(1, ...daily.map((d) => Math.max(d.drafts || 0, d.sent || 0))));
+  const max = niceMax(Math.max(1, ...daily.map((d) => Math.max(d.drafts || 0, d.sent || 0, d.errors || 0))));
   const gw = pw / daily.length;
-  const bw = Math.max(1.5, Math.min(14, (gw - 4) / 2 - 1));
+  const bw = Math.max(1, Math.min(12, (gw - 4) / 3 - 1));
   const y = (v) => top + ph - (v / max) * ph;
   let grid = "";
   [0, max / 2, max].forEach((v) => {
@@ -2292,9 +2911,10 @@ function chartHtml(daily) {
   let bars = "", hits = "";
   daily.forEach((d, i) => {
     const cx = left + gw * i + gw / 2;
-    const dh = ((d.drafts || 0) / max) * ph, sh = ((d.sent || 0) / max) * ph;
-    bars += `<path d="${barPath(cx - bw - 1, top + ph - dh, bw, dh, 4)}" fill="var(--series-1)"/>`;
-    bars += `<path d="${barPath(cx + 1, top + ph - sh, bw, sh, 4)}" fill="var(--series-2)"/>`;
+    const dh = ((d.drafts || 0) / max) * ph, sh = ((d.sent || 0) / max) * ph, eh = ((d.errors || 0) / max) * ph;
+    bars += `<path d="${barPath(cx - bw * 1.5 - 1, top + ph - dh, bw, dh, 4)}" fill="var(--series-1)"/>`;
+    bars += `<path d="${barPath(cx - bw / 2, top + ph - sh, bw, sh, 4)}" fill="var(--series-2)"/>`;
+    bars += `<path d="${barPath(cx + bw / 2 + 1, top + ph - eh, bw, eh, 4)}" fill="var(--err)"/>`;
     hits += `<rect x="${left + gw * i}" y="${top}" width="${gw}" height="${ph}" fill="transparent" data-i="${i}"><title>${escapeHtml(d.date)}: ${num(d.drafts)} taslak, ${num(d.sent)} gönderilen, ${num(d.errors)} hata</title></rect>`;
   });
   const label = (i) => {
@@ -2304,8 +2924,8 @@ function chartHtml(daily) {
   };
   const idx = [...new Set([0, Math.floor((daily.length - 1) / 2), daily.length - 1])];
   const rows = daily.map((d) => `<tr><td>${escapeHtml(d.date)}</td><td class="num">${num(d.drafts)}</td><td class="num">${num(d.sent)}</td><td class="num">${num(d.errors)}</td></tr>`).join("");
-  return `<div class="legend"><span><i style="background:var(--series-1)"></i>Taslak</span><span><i style="background:var(--series-2)"></i>Gönderilen</span></div>
-    <div class="chart-wrap"><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Günlük taslak ve gönderim sayıları">
+  return `<div class="legend"><span><i style="background:var(--series-1)"></i>Taslak</span><span><i style="background:var(--series-2)"></i>Gönderilen</span><span><i style="background:var(--err)"></i>Hata</span></div>
+    <div class="chart-wrap"><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Günlük taslak, gönderim ve hata sayıları">
       ${grid}${bars}<line x1="${left}" x2="${w - right}" y1="${top + ph}" y2="${top + ph}" stroke="var(--border-strong)"/>${idx.map(label).join("")}
       <line class="hover-line" x1="0" x2="0" y1="${top}" y2="${top + ph}" stroke="var(--faint)" stroke-dasharray="3 3" visibility="hidden"/>
       ${hits}</svg><div class="chart-tip" hidden></div></div>
@@ -2368,6 +2988,7 @@ document.addEventListener("keydown", (e) => {
 // ---- başlangıç ----------------------------------------------------------------
 async function init() {
   providers = await (await fetch("/api/providers")).json();
+  await loadTones();
   await loadSettings();
   await loadTemplates();
   await refreshStatus();

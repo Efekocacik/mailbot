@@ -114,6 +114,8 @@ DEFAULT_SETTINGS = {
     "amazon_instructions": "",
     "amazon_order_template": DEFAULT_ORDER_TEMPLATE,
     "amazon_auto_reply": False,
+    "marketplace_tone": "warm",  # default tone of marketplace drafts (a key from tones.json)
+    "shop_signature": "",  # sign-off name for marketplace tone rewrites; empty = no name under the closing
     "webmail_email": "",
     "webmail_username": "",  # IMAP/SMTP login when the server wants something other than the e-mail address
     "webmail_host": "",
@@ -122,6 +124,12 @@ DEFAULT_SETTINGS = {
     "webmail_language": "auto",
     "auto_translate": True,
     "translate_target": "tr",
+    # Retrieval (rag.py): shop knowledge base and per-person history, both local only.
+    "rag_enabled": True,
+    "rag_embed_model": "bge-m3",  # Ollama embedding model; without it retrieval falls back to keyword search
+    "rag_top_k": 3,
+    "history_enabled": True,
+    "history_days": 30,  # per-person message history is deleted after this many days
 }
 
 PROVIDER_PRESETS = {

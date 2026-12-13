@@ -1,0 +1,211 @@
+{
+  "_note": "Türkçe/İngilizce kök sözlüğü: yerel, düzenlenebilir veri. Dil tespiti, söz/karar duruşu (yes: söz veriliyor, done: yapıldı, no: reddediliyor, open: soruluyor veya inceleniyor) ve tarih/sayı sözcükleri buradan okunur. Türkçe ekler büyük harfli ses birimleriyle yazılır: E = e/a, I = ı/i/u/ü, D = d/t, K = k/ğ, C = c/ç; karşılaştırma Türkçe harfler sadeleştirilerek yapılır. Kavram kalıplarında boşluk sözcük ayırır, '|' seçenektir, '~2' araya en fazla iki sözcük girebilir demektir; Türkçe kökler ön ek olarak eşleşir (sert ünsüz yumuşaması dahil), İngilizce sözcükler tam eşleşir, '*' ile biten ön ektir ve 'lemmas' içindeki bir ad o sözcüğün bütün biçimleridir.",
+  "detect": {
+    "min_score": 1.0,
+    "letter_weight": 0.4,
+    "letter_cap": 0.8,
+    "suffix_cap": 2.0,
+    "tr": {
+      "words": {
+        "ve": 2, "bir": 1, "bu": 1.5, "şu": 1, "için": 2, "ile": 1.5, "değil": 2, "mı": 1.5, "mi": 1.5, "mu": 1.5,
+        "mü": 1.5, "çok": 1.5, "ama": 1.5, "fakat": 1.5, "ancak": 1.5, "gibi": 1.5, "da": 1, "de": 1, "ki": 1, "ne": 1,
+        "var": 1, "yok": 1.5, "daha": 1, "kadar": 1, "sonra": 1, "önce": 1, "olarak": 1.5, "bize": 1.5,
+        "siz": 1, "biz": 1, "sizin": 1, "bizim": 1, "nasıl": 1.5, "neden": 1, "nerede": 1.5, "zaman": 1,
+        "hâlâ": 1, "hala": 1, "henüz": 1.5, "evet": 1.5, "hayır": 1.5, "tamam": 1.5, "maalesef": 2, "lütfen": 2,
+        "merhaba": 2, "selam": 1.5, "selamlar": 1.5, "hocam": 2, "sayın": 2, "teşekkürler": 2, "teşekkür": 2,
+        "rica": 1.5, "ederim": 1.5, "ederiz": 1.5, "iyi": 1, "günler": 1, "saygılarımla": 2, "sevgiler": 1.5,
+        "kolay": 1, "gelsin": 1, "çalışmalar": 1, "sevgilerimle": 2, "saygılarımızla": 2, "görüşmek": 1.5,
+        "üzere": 1.5, "hoşça": 1.5, "kalın": 1, "esenlikler": 1.5
+      },
+      "stems": {
+        "sipariş": 1, "kargo": 1, "ürün": 1, "iade": 1, "teslim": 1, "değiş": 1, "gönder": 1, "ödeme": 1,
+        "fatura": 1, "takip": 1, "müşteri": 1, "mağaza": 1, "hoca": 1, "ders": 1, "sınav": 1, "ödev": 1,
+        "öğrenci": 1, "devamsız": 1, "talep": 1, "yardım": 1, "teşekkür": 1, "indirim": 1, "ücret": 1,
+        "süre": 1, "değerlendir": 1, "incele": 1, "inceli": 1, "kırık": 1, "bozuk": 1, "hasar": 1, "eksik": 1,
+        "yanlış": 1, "farklı": 1, "acil": 1, "dönüş": 1
+      },
+      "ascii_exceptions": ["sure", "once", "dege"],
+      "suffixes": {
+        "InIz": 0.6, "InIzI": 0.6, "InIzE": 0.6, "InIzdEn": 0.6, "ImIz": 0.6, "ImIzI": 0.6, "sInIz": 0.6,
+        "Iyor": 0.6, "IyorIz": 0.6, "IyorIm": 0.6, "EcEK": 0.6, "EcEğIz": 0.6, "EcEğIm": 0.6, "mIş": 0.6,
+        "mIştIr": 0.6, "lErI": 0.6, "lErIn": 0.6, "DIğI": 0.6, "DIK": 0.6, "mEdI": 0.6, "mEK": 0.6, "mEsI": 0.6
+      },
+      "verb_forms": 0.6
+    },
+    "en": {
+      "words": {
+        "the": 2, "and": 1.5, "is": 1.5, "are": 1.5, "was": 1, "were": 1, "be": 1, "been": 1, "to": 1.5, "of": 1.5,
+        "for": 1, "in": 1, "on": 1, "at": 1, "it": 1, "its": 1, "it's": 1, "this": 1, "that": 1, "with": 1,
+        "you": 1.5, "your": 1.5, "we": 1, "our": 1, "i": 1, "i'm": 1, "i've": 1, "i'll": 1, "my": 1, "me": 1,
+        "not": 1, "have": 1, "has": 1, "will": 1, "would": 1, "can": 1, "could": 1, "should": 1, "do": 1,
+        "does": 1, "did": 1, "don't": 1, "can't": 1, "please": 1.5, "thanks": 1.5, "thank": 1.5, "hi": 1,
+        "hello": 1.5, "dear": 1.5, "where": 1, "what": 1, "when": 1, "how": 1, "why": 1, "regards": 1.5,
+        "sincerely": 1.5, "order": 1, "item": 1, "still": 1, "yet": 1, "just": 1, "about": 1, "from": 1, "if": 1,
+        "but": 1, "or": 1, "an": 1, "a": 1, "as": 1, "so": 1, "there": 1, "they": 1, "all": 1, "any": 1, "once": 1,
+        "yours": 1, "cheers": 1, "best": 1, "wishes": 1
+      },
+      "stems": {},
+      "ascii_exceptions": [],
+      "suffixes": {
+        "ing": 0.4, "tion": 0.4, "ly": 0.4, "ness": 0.4, "ed": 0.4, "'s": 0.4, "n't": 0.6, "'ll": 0.6, "'ve": 0.6,
+        "'re": 0.6, "'m": 0.6
+      }
+    }
+  },
+  "morphology": {
+    "tr": {
+      "negation": ["mIyor", "mEyEcEK", "mEz", "mEdI", "mEmIş", "mEyIz", "mEyIn", "mEyIm", "mEmEktE"],
+      "ability_negation": ["EmIyor", "EmEyEcEK", "EmEz", "EmEdI", "EmEm", "EmEyIz", "EmEmEktE"],
+      "negation_final": ["mEm"],
+      "future": ["EcEK", "mEktE"],
+      "present": ["Iyor"],
+      "aorist": ["Er", "Ir"],
+      "ability": ["EbIlIr"],
+      "person": ["Iz", "sInIz", "sIn"],
+      "past": ["DI"],
+      "past_tail": ["m", "n", "K", "nIz", "lEr"],
+      "reported_past": ["mIş"],
+      "reported_tail": ["DIr", "Iz", "Im", "sInIz", "lEr"],
+      "negators": ["değil", "yok", "hayır"],
+      "negator_tail": ["DIr", "DI", "Iz", "Im", "sIn", "sInIz", "lEr", "mIş", "mIştIr", "DIrlEr"],
+      "coordinators": ["ve", "veya", "yahut", "ya", "hem", "ile"],
+      "negating_after": ["yerine"],
+      "soft_negators": ["maalesef"],
+      "question": ["mı", "mi", "mu", "mü", "mısınız", "misiniz", "musunuz", "müsünüz", "mıdır", "midir", "mudur", "müdür"],
+      "open": ["incele", "değerlendir", "kontrol", "araştır", "olup olmadığ", "olup olmayacağ", "olabil"],
+      "request": ["talep", "istek", "başvuru", "itiraz"],
+      "sentence_open": ["eğer"],
+      "clause_breaks": ["ama", "fakat", "ancak", "çünkü", "oysa"],
+      "not_verbs": ["şimdi", "kendi", "hadi", "yedi", "kredi", "tamam", "tamamen", "ödeme", "ödemesi", "ödemeyi", "ödemeniz", "ödemenizi", "ödemem"],
+      "stem_suffixes": ["lErImIz", "lErInIz", "lErI", "lErE", "lErDE", "lEr", "ImIzI", "InIzI", "InIzE", "InIzDEn", "ImIz", "InIz",
+                        "nIz", "mIz", "DIr", "DEn", "nIn", "yI", "yE", "DE", "In", "Im", "sI", "nI", "nE", "I", "E"]
+    },
+    "en": {
+      "negators": ["not", "no", "never", "cannot", "can't", "won't", "unable", "ineligible", "nor", "n't", "cant", "wont",
+                   "dont", "didnt", "doesnt", "isnt", "arent", "wasnt", "werent", "couldnt", "wouldnt", "shouldnt",
+                   "havent", "hasnt", "impossible"],
+      "negating_before": ["instead of", "rather than", "in place of", "in lieu of"],
+      "negating_after": ["out of the question", "off the table"],
+      "ellipsis": ["i", "we", "you", "they", "he", "she", "it", "i'm", "we're", "it's", "that's", "can", "could", "will",
+                   "would", "do", "does", "did", "is", "are", "am", "was", "were", "be", "able", "to", "so", "really",
+                   "sadly", "unfortunately", "afraid", "just", "still", "anymore", "now", "though"],
+      "progressive": ["being"],
+      "soft_negators": ["unfortunately", "regrettably"],
+      "future": ["will", "'ll", "shall", "going to", "should", "would"],
+      "done": ["have", "has", "had", "'ve", "was", "were", "been"],
+      "past_verbs": ["issued", "processed", "sent", "made", "given", "paid", "completed", "credited", "arranged", "done",
+                     "applied", "started", "initiated", "posted", "returned"],
+      "open": ["review*", "look* into", "check*", "consider*", "assess*", "investigat*", "eligib*", "may", "might", "possibl*"],
+      "request": ["request*", "claim*", "application*", "appeal*"],
+      "sentence_open": ["if", "whether", "unless"],
+      "clause_breaks": ["but", "however", "because", "as", "since", "although", "though", "once", "when", "while", "until",
+                        "unless", "if", "whether", "which", "that", "who"],
+      "lemmas": {
+        "refund": ["refund", "refunds", "refunded", "refunding"],
+        "reimburse": ["reimburse", "reimburses", "reimbursed", "reimbursing", "reimbursement"],
+        "replace": ["replace", "replaces", "replaced", "replacing", "replacement", "replacements"],
+        "exchange": ["exchange", "exchanges", "exchanged", "exchanging"],
+        "grant": ["grant", "grants", "granted", "granting"],
+        "deny": ["deny", "denies", "denied", "denying", "denial"],
+        "approve": ["approve", "approves", "approved", "approving", "approval"],
+        "accept": ["accept", "accepts", "accepted", "accepting"],
+        "reject": ["reject", "rejects", "rejected", "rejecting", "rejection"],
+        "decline": ["decline", "declines", "declined", "declining"],
+        "refuse": ["refuse", "refuses", "refused", "refusing"],
+        "extend": ["extend", "extends", "extended", "extending", "extension", "extensions"],
+        "ship": ["ship", "ships", "shipped", "shipping", "shipment", "shipments"],
+        "dispatch": ["dispatch", "dispatches", "dispatched", "dispatching"],
+        "deliver": ["deliver", "delivers", "delivered", "delivering", "delivery"],
+        "change": ["change", "changes", "changed", "changing"],
+        "raise": ["raise", "raises", "raised", "raising"],
+        "excuse": ["excuse", "excuses", "excused", "excusing"],
+        "waive": ["waive", "waives", "waived", "waiving"],
+        "cover": ["cover", "covers", "covered", "covering"]
+      },
+      "irregular_past": ["sent", "made", "given", "paid", "done", "gone", "got", "gave", "took", "taken"]
+    }
+  },
+  "concepts": {
+    "refund": {
+      "kind": "promise", "label": {"tr": "iade sözü", "en": "refund"},
+      "tr": ["iade", "geri öde", "geri yatır", "para|ücret|bedel|tutar ~2 geri"],
+      "en": ["refund", "reimburse", "money back"]
+    },
+    "replacement": {
+      "kind": "promise", "label": {"tr": "değişim sözü", "en": "replacement"},
+      "tr": ["değişim", "ürün ~2 değiştir", "yenisi", "yeni ~1 ürün ~2 gönder|yolla", "yeni ~1 bir ~1 ürün ~2 gönder|yolla"],
+      "en": ["replace", "exchange", "send ~2 new|another ~1 one|item|unit"]
+    },
+    "discount": {
+      "kind": "promise", "label": {"tr": "indirim", "en": "discount"},
+      "tr": ["indirim", "kupon", "hediye ~1 çek"],
+      "en": ["discount*", "voucher*", "coupon*", "gift card*", "store credit"]
+    },
+    "free_shipping": {
+      "kind": "promise", "label": {"tr": "ücret üstlenme", "en": "free of charge"},
+      "tr": ["ücretsiz", "bedava", "kargo|gönderim|iade ~1 ücret|bedel|masraf ~3 karşıla", "biz karşıla"],
+      "en": ["free of charge", "on us", "at no ~1 cost|charge", "for free", "free return*|shipping|postage|delivery",
+             "cover ~2 cost|costs|postage|shipping|return|returns", "pay ~2 postage|shipping"]
+    },
+    "extension": {
+      "kind": "decision", "label": {"tr": "ek süre", "en": "extension"},
+      "tr": ["ek süre", "ek zaman", "süre ~2 uzat", "teslim ~2 ertele|uzat"],
+      "en": ["extend", "more|extra|additional time", "deadline ~3 mov*|push*"]
+    },
+    "grade_change": {
+      "kind": "decision", "label": {"tr": "not değişikliği", "en": "grade change"},
+      "tr": ["not|notu|notum|notun|notla|harf ~2 değiş|yükselt|düzelt|artır|güncelle"],
+      "en": ["grade|grades ~3 change|raise|revis*|updat*|amend*", "change|raise|revis*|updat*|amend* ~2 grade|grades"]
+    },
+    "attendance_excuse": {
+      "kind": "decision", "label": {"tr": "devamsızlık affı", "en": "attendance excuse"},
+      "tr": ["devamsızl", "yoklama"],
+      "en": ["absence*", "absent", "attendance"]
+    },
+    "makeup_exam": {
+      "kind": "decision", "label": {"tr": "mazeret sınavı", "en": "make-up exam"},
+      "tr": ["mazeret ~1 sınav", "telafi ~1 sınav", "bütünleme"],
+      "en": ["make up ~1 exam*|test*|quiz*|midterm*|final*", "makeup ~1 exam*|test*|quiz*|midterm*|final*", "resit*", "retake*"]
+    },
+    "approval": {
+      "kind": "verdict", "label": {"tr": "onay", "en": "approval"},
+      "tr": ["onayla", "kabul ~1 ed|et|edil|olun", "uygun ~1 gör|bul", "izin ~1 ver"],
+      "en": ["approve", "accept", "grant"]
+    },
+    "rejection": {
+      "kind": "verdict", "label": {"tr": "ret", "en": "rejection"},
+      "tr": ["redd", "geri ~1 çevir", "olumsuz ~1 sonuçlan|değerlendir|yanıtla"],
+      "en": ["deny", "reject", "decline", "refuse", "turn* ~2 down"]
+    },
+    "shipment": {
+      "kind": "info", "label": {"tr": "kargo", "en": "shipment"},
+      "tr": ["kargo", "gönderi", "sevk", "yola ~1 çık"],
+      "en": ["ship", "dispatch", "deliver", "parcel*", "package*", "on its|the way"]
+    }
+  },
+  "months": {
+    "tr": {"ocak": 1, "şubat": 2, "mart": 3, "nisan": 4, "mayıs": 5, "haziran": 6, "temmuz": 7, "ağustos": 8,
+           "eylül": 9, "ekim": 10, "kasım": 11, "aralık": 12},
+    "en": {"january": 1, "february": 2, "march": 3, "april": 4, "may": 5, "june": 6, "july": 7, "august": 8,
+           "september": 9, "october": 10, "november": 11, "december": 12, "jan": 1, "feb": 2, "mar": 3, "apr": 4,
+           "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12, "sept": 9}
+  },
+  "weekdays": {
+    "tr": {"pazartesi": 1, "salı": 2, "çarşamba": 3, "perşembe": 4, "cuma": 5, "cumartesi": 6, "pazar": 7},
+    "en": {"monday": 1, "tuesday": 2, "wednesday": 3, "thursday": 4, "friday": 5, "saturday": 6, "sunday": 7}
+  },
+  "numbers": {
+    "_note": "'bir' / 'one' / 'on' yoktur: sayıdan çok tanımlık veya edat olarak geçerler. Sıra sayıları (üçüncü, third) da bilgi sayılır; 'birinci/first/second' gündelik dilde çok geçtiği için yoktur.",
+    "tr": {"iki": 2, "üç": 3, "dört": 4, "beş": 5, "altı": 6, "yedi": 7, "sekiz": 8, "dokuz": 9, "yirmi": 20,
+           "otuz": 30, "kırk": 40, "elli": 50,
+           "ikinci": 2, "üçüncü": 3, "dördüncü": 4, "beşinci": 5, "altıncı": 6, "yedinci": 7, "sekizinci": 8, "dokuzuncu": 9, "onuncu": 10},
+    "en": {"two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10,
+           "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+           "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
+           "third": 3, "fourth": 4, "fifth": 5, "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10}
+  },
+  "relative": {
+    "tr": {"bugün": "0", "yarın": "1", "dün": "-1", "gelecek hafta": "w1", "haftaya": "w1", "bu hafta": "w0"},
+    "en": {"today": "0", "tonight": "0n", "tomorrow": "1", "yesterday": "-1", "next week": "w1", "this week": "w0"}
+  }
+}

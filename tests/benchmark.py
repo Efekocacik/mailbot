@@ -29,6 +29,7 @@ for name in ("SETTINGS", "LOGS", "SEEN", "REFUNDS"):
 import adapters as adapters_mod  # noqa: E402
 from adapters import ContextData, MessageContext, _sim_order, detect_language  # noqa: E402
 from llm import PROVIDERS, ollama_models  # noqa: E402
+from metrics import percentile  # noqa: E402
 from rules import invented_decision, is_thanks_only  # noqa: E402
 
 OUT_FILE = os.path.join(ROOT, "data", "benchmark.json")
@@ -187,11 +188,8 @@ def percent(part, whole):
 
 
 def quantile(values, q):
-    if not values:
-        return None
-    ordered = sorted(values)
-    index = min(len(ordered) - 1, max(0, int(round(q * (len(ordered) - 1)))))
-    return round(ordered[index], 3)
+    """Nearest-rank, the same rule as /api/metrics (metrics.percentile)."""
+    return None if not values else round(percentile(values, q), 3)
 
 
 def run(model_name=None):
