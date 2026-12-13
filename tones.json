@@ -1,0 +1,220 @@
+{
+  "_note": "Üslup tablosu: yerel, düzenlenebilir veri. Her üslubun 'tr' ve 'en' bölümü vardır: label (ekranda görünen ad), instruction (yerel modele nasıl yazacağı), greeting / greeting_anonymous / opener / closing (model yokken kural tabanlı dönüşümün kullandığı satırlar; {name} ilk ad, {full_name} tam ad, {signature} imza) ve replace (ifade değişimleri). 'style' Webmail taslak isteminde kullanılan kısa açıklamadır. Sayılar, tarihler, tutarlar, numaralar ve bağlantılar hiçbir üslupta değiştirilmez.",
+  "tones": {
+    "formal": {
+      "style": "resmî ve akademik",
+      "drop_pleasantries": false,
+      "tr": {
+        "label": "Resmî",
+        "instruction": "Resmî, saygılı ve kurumsal bir Türkçe kullan; 'siz' diliyle yaz, argo ve ünlem kullanma, kısa ve düzenli paragraflar yaz.",
+        "greeting": "Sayın {full_name},",
+        "greeting_anonymous": "Sayın İlgili,",
+        "opener": "",
+        "closing": "Saygılarımla,\n{signature}",
+        "replace": [
+          ["Çok teşekkür ederim", "Teşekkür ederim"],
+          ["çok teşekkür ederim", "teşekkür ederim"],
+          ["hemen ilgilenirim", "en kısa sürede ilgileneceğim"],
+          ["bana yazmanız yeterli", "bana yazmanızı rica ederim"],
+          ["Kusura bakmayın", "Özür dilerim"],
+          ["kusura bakmayın", "özür dilerim"],
+          ["!", "."]
+        ]
+      },
+      "en": {
+        "label": "Formal",
+        "instruction": "Use formal, courteous and professional English; no contractions, slang or exclamation marks; clear, well-structured short paragraphs.",
+        "greeting": "Dear {full_name},",
+        "greeting_anonymous": "Dear Sir or Madam,",
+        "opener": "",
+        "closing": "Yours sincerely,\n{signature}",
+        "replace": [
+          ["I'm", "I am"],
+          ["I'll", "I will"],
+          ["I've", "I have"],
+          ["don't", "do not"],
+          ["can't", "cannot"],
+          ["won't", "will not"],
+          ["It's", "It is"],
+          ["it's", "it is"],
+          ["hasn't", "has not"],
+          ["haven't", "have not"],
+          ["isn't", "is not"],
+          ["Thanks so much", "Thank you very much"],
+          ["Thank you so much", "Thank you very much"],
+          ["just let me know", "please let me know"],
+          ["sort it out", "resolve it"],
+          ["straight away", "promptly"],
+          ["!", "."]
+        ]
+      }
+    },
+    "warm": {
+      "style": "sıcak ve destekleyici, yine de saygılı",
+      "drop_pleasantries": false,
+      "tr": {
+        "label": "Sıcak",
+        "instruction": "Sıcak, içten ve destekleyici bir Türkçe kullan; saygılı kal, karşındakine adıyla seslen, kısa paragraflar yaz.",
+        "greeting": "Merhaba {name},",
+        "greeting_anonymous": "Merhaba,",
+        "opener": "Yazdığınız için çok teşekkür ederim.",
+        "closing": "Sevgilerimle,\n{signature}",
+        "replace": [
+          ["Teşekkür ederim", "Çok teşekkür ederim"],
+          ["teşekkür ederim", "çok teşekkür ederim"],
+          ["Saygılarımla", "Sevgilerimle"]
+        ]
+      },
+      "en": {
+        "label": "Warm",
+        "instruction": "Write warm, kind and reassuring English; stay respectful, address the person by first name, use short paragraphs.",
+        "greeting": "Hi {name},",
+        "greeting_anonymous": "Hello,",
+        "opener": "Thank you so much for getting in touch.",
+        "closing": "Warm regards,\n{signature}",
+        "replace": [
+          ["Thank you for", "Thank you so much for"],
+          ["Kind regards", "Warm regards"]
+        ]
+      }
+    },
+    "friendly": {
+      "style": "samimi ve doğal, yine de nazik",
+      "drop_pleasantries": false,
+      "tr": {
+        "label": "Samimi",
+        "instruction": "Samimi, doğal ve rahat bir Türkçe kullan; nazik kal, resmî kalıplardan kaçın, kısa cümleler kur.",
+        "greeting": "Selam {name},",
+        "greeting_anonymous": "Selam,",
+        "opener": "",
+        "closing": "Görüşmek üzere,\n{signature}",
+        "replace": [
+          ["tarafımıza", "bize"],
+          ["tarafınıza", "size"],
+          ["iletmenizi rica ederim", "iletmeniz yeterli"],
+          ["Saygılarımla", "Sevgiler"]
+        ]
+      },
+      "en": {
+        "label": "Friendly",
+        "instruction": "Write friendly, relaxed and natural English; keep it kind and polite, avoid stiff formal phrases, use short sentences.",
+        "greeting": "Hey {name},",
+        "greeting_anonymous": "Hi there,",
+        "opener": "",
+        "closing": "Cheers,\n{signature}",
+        "replace": [
+          ["I am", "I'm"],
+          ["I will", "I'll"],
+          ["do not", "don't"],
+          ["cannot", "can't"],
+          ["Yours sincerely", "Cheers"],
+          ["Kind regards", "Cheers"]
+        ]
+      }
+    },
+    "short": {
+      "style": "çok kısa ve net, en fazla üç cümle",
+      "drop_pleasantries": true,
+      "tr": {
+        "label": "Çok kısa",
+        "instruction": "Çok kısa ve net yaz: en fazla üç cümle, gereksiz nezaket cümlelerini çıkar; ama hiçbir sayı, tarih, tutar, numara veya bağlantıyı atlama.",
+        "greeting": "Merhaba {name},",
+        "greeting_anonymous": "Merhaba,",
+        "opener": "",
+        "closing": "{signature}",
+        "replace": [
+          ["en kısa sürede", "kısa sürede"],
+          ["Çok teşekkür ederim", "Teşekkürler"],
+          ["çok teşekkür ederim", "teşekkürler"]
+        ]
+      },
+      "en": {
+        "label": "Very short",
+        "instruction": "Be very short and direct: at most three sentences, drop pleasantries; but never omit any number, date, amount, ID or link.",
+        "greeting": "Hi {name},",
+        "greeting_anonymous": "Hi,",
+        "opener": "",
+        "closing": "{signature}",
+        "replace": [
+          ["Thank you so much", "Thanks"],
+          ["Thank you very much", "Thanks"],
+          ["I would like to", "I'd like to"]
+        ]
+      }
+    },
+    "apologetic": {
+      "style": "özür dileyen ve anlayışlı, yine de saygılı",
+      "drop_pleasantries": false,
+      "tr": {
+        "label": "Özür dileyen",
+        "instruction": "Yaşanan sorun için içtenlikle özür dileyen, anlayışlı ve saygılı bir Türkçe kullan; suçu karşı tarafa atma, yeni bir söz, iade veya karar ekleme.",
+        "greeting": "Merhaba {name},",
+        "greeting_anonymous": "Merhaba,",
+        "opener": "Yaşadığınız aksaklık için içtenlikle özür dilerim.",
+        "closing": "Anlayışınız için teşekkür ederim,\n{signature}",
+        "replace": [
+          ["Kusura bakmayın", "Özür dilerim"],
+          ["kusura bakmayın", "özür dilerim"]
+        ]
+      },
+      "en": {
+        "label": "Apologetic",
+        "instruction": "Write sincerely apologetic, understanding and respectful English; never blame the reader and never add a new promise, refund or decision.",
+        "greeting": "Dear {name},",
+        "greeting_anonymous": "Hello,",
+        "opener": "I'm truly sorry for the trouble this has caused.",
+        "closing": "With apologies and thanks for your patience,\n{signature}",
+        "replace": [
+          ["Sorry for", "I'm so sorry for"]
+        ]
+      }
+    }
+  },
+  "pleasantries": {
+    "tr": [
+      "İlginiz için çok teşekkür ederim",
+      "İlginiz için teşekkür ederim",
+      "Bize yazdığınız için teşekkür ederiz",
+      "Yazdığınız için çok teşekkür ederim",
+      "Yaşadığınız aksaklık için içtenlikle özür dilerim",
+      "Umarım her şey yolundadır",
+      "İyi günler dilerim",
+      "İyi günler dileriz",
+      "Keyifli günler dilerim",
+      "Anlayışınız için teşekkür ederim",
+      "Sabrınız için teşekkür ederim",
+      "Bir sorun olursa bana yazmanız yeterli, hemen ilgilenirim"
+    ],
+    "en": [
+      "Thank you so much for getting in touch",
+      "Thank you for getting in touch",
+      "Thank you for your message",
+      "Thank you so much for your message",
+      "Thanks for your message",
+      "Thanks so much for your message",
+      "Thanks so much for getting in touch",
+      "Thank you for your patience",
+      "Thank you for your patience, and apologies again",
+      "I'm truly sorry for the trouble this has caused",
+      "I hope this helps",
+      "I hope you are well",
+      "Have a lovely day",
+      "Have a great day"
+    ]
+  },
+  "detect": {
+    "greetings": [
+      "Sayın", "Merhaba", "Selam", "Selamlar", "İyi günler", "Değerli", "Sevgili", "Hocam",
+      "Dear", "Hi", "Hello", "Hey", "Good morning", "Good afternoon", "Good evening", "Greetings"
+    ],
+    "closings": [
+      "Saygılarımla", "Saygılarımızla", "Sevgiler", "Sevgilerimle", "İyi çalışmalar", "Teşekkürler", "Teşekkür ederim",
+      "İyi günler", "Görüşmek üzere", "Esenlikler", "Anlayışınız için teşekkür ederim",
+      "Selamlar", "Kolay gelsin", "Hoşça kalın", "İyi akşamlar",
+      "Kind regards", "Best regards", "Warm regards", "Regards", "Best wishes", "All the best", "Many thanks", "Thanks",
+      "Thanks again", "Thank you", "Yours sincerely", "Yours faithfully", "Sincerely", "Cheers", "Best", "Take care",
+      "With apologies and thanks for your patience"
+    ],
+    "not_names": ["Sir", "Madam", "İlgili", "There", "All", "Team", "Student", "Öğrencimiz", "Hocam", "Customer", "Müşterimiz"]
+  }
+}

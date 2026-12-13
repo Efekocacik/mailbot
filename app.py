@@ -1,3 +1,5 @@
+import base64
+import binascii
 import hashlib
 import os
 import re
@@ -29,10 +31,13 @@ from storage import DEMO_MODE, PROVIDER_PRESETS, SECRET_FIELDS, Storage  # noqa:
 import demo  # noqa: E402
 import metrics  # noqa: E402
 import proof  # noqa: E402
+import rag  # noqa: E402
+import tones  # noqa: E402
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 MAX_PENDING_CONFIRMATIONS = 200
-DEMO_ALLOWED_POST = re.compile(r"^/api/channels/[^/]+/(proof|messages/[^/]+/(draft|dry-run|summary|translate))$")
+DEMO_ALLOWED_POST = re.compile(
+    r"^/api/(channels/[^/]+/(proof|messages/[^/]+/(draft|dry-run|summary|translate|rewrite))|rag/search)$")
 EMAIL_ADDRESS = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 # Host names this local server answers to. Anything else is refused, which stops DNS rebinding: a page on
 # attacker.example that re-points its name at 127.0.0.1 still sends "Host: attacker.example". "testserver" is the
@@ -56,6 +61,7 @@ last_fetch = {}  # channel -> (time, messages) of its last fetch, for the sideba
 if DEMO_MODE:
     demo.seed(storage)
 proof.seed(storage)
+rag.prune_history(storage.get_settings())  # history_days applies even when history is switched off
 
 
 def _refusal(request):
@@ -76,7 +82,7 @@ async def guard(request: Request, call_next):
         if request.headers.get("origin"):  # a browser page (CSRF) always sends Origin on a cross-site POST
             return JSONResponse({"ok": False, "message": "Başka bir siteden gelen istek reddedildi."}, status_code=403)
         return await call_next(request)
-    if request.method == "POST":
+    if request.method in ("POST", "DELETE"):
         refusal = _refusal(request)
         if refusal:
             return JSONResponse(refusal)
@@ -115,6 +121,17 @@ def save_settings(data: dict = Body(default={})):
                 data[field] = max(0, float(data[field]))
             except (TypeError, ValueError):
                 data.pop(field)
+    for field, low, high in (("history_days", 1, 365), ("rag_top_k", 1, 8)):
+        if field in data:
+            try:
+                data[field] = max(low, min(high, int(float(data[field]))))
+            except (TypeError, ValueError):
+                data.pop(field)
+    for field in ("rag_enabled", "history_enabled"):
+        if field in data:
+            data[field] = bool(data[field])
+    if "rag_embed_model" in data:
+        data["rag_embed_model"] = str(data["rag_embed_model"] or "").strip()[:80] or "bge-m3"
     storage.update_settings(data)
     return {"ok": True, "settings": storage.get_public_settings()}
 
@@ -241,6 +258,7 @@ def channel_message(channel: str, message_id: str):
     adapter, message = _message(channel, message_id)
     context = adapter.fetch_context(message_id)
     rules = adapter.evaluate_rules(message, context)
+    adapter.remember(message, "in", context=context)  # opened: this person's history (when history is on)
     return {"message": message.to_dict(), "context": context.to_dict(), "rules": rules.to_dict()}
 
 
@@ -248,12 +266,44 @@ def channel_message(channel: str, message_id: str):
 def channel_draft(channel: str, message_id: str, data: dict = Body(default={})):
     adapter, message = _message(channel, message_id)
     context = adapter.fetch_context(message_id)
+    adapter.remember(message, "in", context=context)
     started = time.perf_counter()
     result = adapter.draft(message, context, data.get("mode", "auto"), data.get("template_id", ""),
                            tone=data.get("tone", ""), language=data.get("language", ""))
     metrics.record_draft(channel, result, (time.perf_counter() - started) * 1000,
                          detect_language(f"{message.subject}\n{message.body}"))
     return {"ok": True, **result}
+
+
+def _rewrite(channel, data, name, signature, route="dashboard", fallback_language=""):
+    """Restyle the text of a reply box into the chosen tone; the model's text must keep every fact."""
+    text = str(data.get("text") or "")
+    if len(text) > tones.MAX_REWRITE_CHARS:
+        return {"ok": False, "note": tones.NOTES["too_long"].format(limit=tones.MAX_REWRITE_CHARS)}
+    result = tones.rewrite(storage.get_settings(), text, str(data.get("tone") or ""), str(data.get("language") or "auto"),
+                           name=name, signature=signature, channel=channel, fallback_language=fallback_language)
+    if result.get("ok", True):
+        metrics.record("rewrite", channel=channel, tone=result["tone"], source=result["source"], model=result["model"],
+                       added=result["stats"]["added"], removed=result["stats"]["removed"], guarded=bool(result["guard"]),
+                       simulated=bool(result["simulated"]), route=route,
+                       guard_reason=result.get("guard_reason", "none"))  # an enum only: guard texts hold facts
+    return {"ok": True, **result}
+
+
+@app.get("/api/tones")
+def tone_profiles():
+    settings = storage.get_settings()
+    return {"tones": tones.tone_list(), "defaults": {"cankaya": tones.default_tone(settings, "cankaya"),
+                                                     "marketplace": tones.default_tone(settings, "marketplace")}}
+
+
+@app.post("/api/channels/{channel}/messages/{message_id}/rewrite")
+def channel_rewrite(channel: str, message_id: str, data: dict = Body(default={})):
+    adapter, message = _message(channel, message_id)
+    name, signature = adapter.rewrite_identity(message, adapter.fetch_context(message_id))
+    # A short draft whose language is unclear keeps the customer's language, else the channel's usual one.
+    fallback = detect_language(f"{message.subject}\n{message.body}") or getattr(adapter, "language", "") or ""
+    return _rewrite(channel, data, name, signature, fallback_language=fallback)
 
 
 @app.post("/api/channels/{channel}/messages/{message_id}/summary")
@@ -331,6 +381,8 @@ def channel_send(channel: str, message_id: str, data: dict = Body(default={})):
     result = adapter.send_reply(message_id, text, dry_run=bool(storage.get_settings().get("dry_run")))
     _log_reply(adapter, message, text, result)
     metrics.record_send(channel, result.status, result.ok)
+    if result.status in ("sent", "simulated"):  # what really went out (or would have, on a sample); never a dry run
+        adapter.remember(message, "out", text)
     if result.status == "sent":
         storage.add_seen_id(_answer_key(channel, message_id))
     return result.to_dict()
@@ -406,6 +458,12 @@ def compose_draft(data: dict = Body(default={})):
     return {"ok": True, **result}
 
 
+@app.post("/api/cankaya/compose/rewrite")
+def compose_rewrite(data: dict = Body(default={})):
+    """The new-email form: no reader name is known, the sign-off is the instructor's."""
+    return _rewrite("cankaya", data, "", adapters["cankaya"].instructor(), route="compose")
+
+
 @app.post("/api/cankaya/compose/prepare")
 def compose_prepare(data: dict = Body(default={})):
     to, subject, text = _compose_fields(data)
@@ -427,7 +485,125 @@ def compose_send(data: dict = Body(default={})):
     storage.add_log({"channel": "cankaya", "from": to, "subject": subject, "snippet": "", "reply_text": text,
                      "status": result.status if result.ok else "error", "reason": result.detail, "model": ""})
     metrics.record_send("cankaya", result.status, result.ok, route="compose")
+    if result.status in ("sent", "simulated"):
+        rag.remember(storage.get_settings(), "cankaya", {"id": "", "sender": to, "subject": subject, "body": text}, "out")
     return result.to_dict()
+
+
+# ---- retrieval: knowledge base and per-person history (rag.py) ------------------------
+MAX_UPLOAD_B64 = (rag.MAX_FILE_BYTES + 2) // 3 * 4 + 8
+MAX_SEARCH_CHARS = 1000
+
+
+def _kb_status(kb, force=False):
+    settings = storage.get_settings()
+    try:
+        status = kb.refresh(force=force)
+    except Exception as e:  # a broken index must not break the settings page
+        status = {**kb.status(), "note": f"Dizinleme hatası: {str(e)[:160]}"}
+    return {**status, "rag_enabled": bool(settings.get("rag_enabled", True)),
+            "history_enabled": bool(settings.get("history_enabled", True)),
+            "history_days": settings.get("history_days", rag.DEFAULT_HISTORY_DAYS)}
+
+
+@app.get("/api/rag/status")
+def rag_status():
+    return {"ok": True, **_kb_status(rag.get_kb(storage.get_settings()))}
+
+
+@app.post("/api/rag/reindex")
+def rag_reindex():
+    status = _kb_status(rag.get_kb(storage.get_settings()), force=True)
+    metrics.record("rag_reindex", mode=status["mode"], docs=status["docs"], chunks=status["chunks"])
+    return {"ok": True, **status, "message": f"Dizinlendi: {status['docs']} belge, {status['chunks']} parça."}
+
+
+@app.get("/api/rag/documents")
+def rag_documents():
+    kb = rag.get_kb(storage.get_settings())
+    status = _kb_status(kb)
+    return {"ok": True, "documents": rag.list_documents(kb), "status": status, "max_bytes": rag.MAX_FILE_BYTES,
+            "extensions": list(rag.UPLOAD_EXTENSIONS), "channels": list(rag.CHANNELS)}
+
+
+@app.post("/api/rag/documents")
+def rag_upload(data: dict = Body(default={})):
+    """JSON {name, content_b64, channel?}: saved to data/knowledge/[channel/]; never to the committed knowledge/."""
+    name, encoded = str(data.get("name") or ""), data.get("content_b64")
+    channel = str(data.get("channel") or "").strip().lower()
+    if not isinstance(encoded, str) or not encoded:
+        return {"ok": False, "message": "Dosya içeriği eksik."}
+    if len(encoded) > MAX_UPLOAD_B64:
+        return {"ok": False, "message": "Dosya 5 MB'tan büyük."}
+    try:
+        content = base64.b64decode(encoded.split(",", 1)[-1] if encoded.startswith("data:") else encoded, validate=True)
+    except (binascii.Error, ValueError):
+        return {"ok": False, "message": "Dosya içeriği okunamadı (base64 değil)."}
+    info = {}
+    saved, error = rag.save_upload(name, content, channel, info)
+    if error:
+        return {"ok": False, "message": error}
+    kb = rag.get_kb(storage.get_settings())
+    status = _kb_status(kb, force=True)
+    broken = [e for e in status.get("errors") or [] if e.startswith(os.path.basename(saved) + ":")]
+    if broken:  # an unreadable file is not kept: it would only show up as an error on every scan
+        rag.delete_upload(saved)
+        status = _kb_status(kb, force=True)
+        return {"ok": False, "message": f"Dosya okunamadı: {broken[0]}", "status": status}
+    metrics.record("rag_upload", kind=os.path.splitext(saved)[1].lstrip("."), bytes=len(content))
+    overwritten = bool(info.get("overwritten"))
+    message = f"Yüklendi ve dizinlendi: {saved}" + (" (mevcut belge değiştirildi)" if overwritten else "")
+    return {"ok": True, "name": saved, "status": status, "overwritten": overwritten, "message": message}
+
+
+@app.delete("/api/rag/documents/{name:path}")
+def rag_delete(name: str):
+    if not rag.delete_upload(name):
+        return JSONResponse({"ok": False, "message": "Yalnızca yüklenen belgeler silinebilir; dosya bulunamadı."},
+                            status_code=404)
+    status = _kb_status(rag.get_kb(storage.get_settings()), force=True)
+    return {"ok": True, "status": status, "message": "Belge silindi ve dizin güncellendi."}
+
+
+@app.post("/api/rag/search")
+def rag_search(data: dict = Body(default={})):
+    """The settings page's test box: the same search the drafts use, on one channel's documents."""
+    query = str(data.get("query") or "").strip()[:MAX_SEARCH_CHARS]
+    channel = str(data.get("channel") or "").strip().lower()
+    if not query:
+        return {"ok": False, "message": "Bir soru yazın."}
+    if channel and channel not in rag.CHANNELS:
+        return {"ok": False, "message": "Bilinmeyen kanal."}
+    settings = storage.get_settings()
+    try:
+        top_k = max(1, min(int(settings.get("rag_top_k") or rag.TOP_K), 8))
+    except (TypeError, ValueError):
+        top_k = rag.TOP_K
+    found = rag.get_kb(settings).search(query, channel=channel or None, top_k=top_k)
+    hits = [{"id": h["id"], "source": h["source"], "title": h["title"], "section": h.get("section", ""),
+             "snippet": rag.snippet(h["text"], 400), "score": h["score"], "vector_score": h.get("vector_score"),
+             "bm25_coverage": h.get("bm25_coverage")} for h in found["hits"]]
+    return {"ok": True, "hits": hits, "mode": found["mode"], "note": found["note"], "ms": found["ms"],
+            "dropped_injection": found["dropped_injection"]}
+
+
+@app.get("/api/rag/history/stats")
+def rag_history_stats():
+    settings = storage.get_settings()
+    stats = rag.get_history().stats(settings.get("history_days", rag.DEFAULT_HISTORY_DAYS))
+    return {"ok": True, **stats, "enabled": bool(settings.get("history_enabled", True))}
+
+
+@app.post("/api/rag/history/clear")
+def rag_history_clear(data: dict = Body(default={})):
+    """Deletes the whole history (or one person's, with `person` and optional `channel`). Needs confirm: true."""
+    if data.get("confirm") is not True:
+        return {"ok": False, "message": "Silmek için onay gerekli."}
+    person = str(data.get("person") or "").strip()
+    history = rag.get_history()
+    removed = history.clear_person(person, str(data.get("channel") or "") or None) if person else history.clear()
+    metrics.record("history_clear", removed=removed, scope="person" if person else "all")
+    return {"ok": True, "removed": removed, "message": f"Geçmiş silindi ({removed} kayıt)."}
 
 
 # ---- AI test, eBay test, refunds ---------------------------------------------------
@@ -559,7 +735,8 @@ def ebay_deletion_challenge(challenge_code: str = ""):
 
 @app.post(EBAY_DELETION_PATH)
 async def ebay_deletion_notice(request: Request):
-    """A buyer closed their eBay account: delete what this app kept about them (log lines and refund records)."""
+    """A buyer closed their eBay account: delete what this app kept about them (log lines, refund records and their
+    message history)."""
     token, endpoint = _deletion_config()
     if not token or not endpoint:
         return JSONResponse({"message": "Hesap silme bildirimi ayarlı değil."}, status_code=503)
@@ -573,8 +750,13 @@ async def ebay_deletion_notice(request: Request):
     if not username:
         return JSONResponse({"message": "notification.data.username eksik"}, status_code=400)
     logs_removed, refunds_removed = storage.purge_buyer(username)
+    try:  # the buyer's messages and our replies in the per-person history (rag.py)
+        history_removed = rag.get_history().clear_person(username, "ebay")
+    except Exception:
+        history_removed = 0
     # The event has counts only: writing the name here would keep what was just deleted.
-    metrics.record("account_deletion", channel="ebay", logs=logs_removed, refunds=refunds_removed)
+    metrics.record("account_deletion", channel="ebay", logs=logs_removed, refunds=refunds_removed,
+                   history=history_removed)
     return Response(status_code=204)
 
 

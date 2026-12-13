@@ -1,0 +1,9 @@
+# channels: ebay|trendyol|hepsiburada|amazon · kind: product · ÖRNEK VERİ / DEMO DATA: fictional demo products
+sku,name,channel,material,capacity,size,care,warranty,price,stock_note
+MUG-HC-01,Handmade ceramic mug,ebay,Stoneware clay with a hand-dipped glaze,350 ml,9.5 cm tall and 8 cm wide,Hand wash recommended to keep the glaze bright. Microwave safe. Not dishwasher safe.,,12.99 GBP,In stock (about 25 mugs). Each mug is slightly different.
+ESP-HC-01,Handmade espresso cup,ebay,Stoneware clay with a hand-dipped glaze,90 ml,6 cm tall,Hand wash only. Not suitable for the microwave because of the gold rim.,,8.50 GBP,In stock (about 10 cups).
+KUPA-SET-4,Seramik Kupa Seti (4'lü),trendyol|hepsiburada,Sırlı seramik,4 x 300 ml,10 cm yükseklik,Bulaşık makinesinde yıkanabilir (üst raf önerilir). Mikrodalgaya uygundur. Fırında kullanılmaz.,,389.90 TL,Stokta; krem ve lacivert renkleri var.
+CAM-KAP-10,Cam Saklama Kabı Seti (10 parça),trendyol,Borosilikat cam gövde ve kilitli plastik kapak,5 kap: 370 ml / 640 ml / 1040 ml / 1520 ml / 2 x 370 ml,İç içe geçer,Cam gövde fırına (250 °C'ye kadar) mikrodalgaya ve bulaşık makinesine uygundur. Kapaklar fırına girmez; bulaşık makinesinin üst rafında yıkanır.,,1250.00 TL,Stokta.
+BT-200,Bluetooth Kulaklık,hepsiburada,Kulak içi tasarım; Bluetooth 5.3; IPX4 ter ve su sıçramasına dayanıklı,Pil: kulaklık tek şarjla 6 saat; şarj kutusuyla toplam 24 saat,Kulaklık başına 4.5 g,Şarj kutusunu kuru tutun; kulak uçları ılık suyla temizlenebilir.,2 yıl distribütör garantisi,749.00 TL,Siyah stokta; beyaz renk tükendi ve tedarikçiden henüz tarih gelmedi.
+USBC-60W,USB-C Şarj Kablosu,amazon,Örgülü naylon kaplama; 60W hızlı şarj; 480 Mbps veri aktarımı,,1 m ve 2 m seçenekleri,Kabloyu keskin açıyla bükmeyin.,1 yıl garanti,199.00 TL,Stokta.
+KLF-SLK,Telefon Kılıfı,amazon,Yumuşak silikon; iç yüzeyi mikrofiber,,iPhone 15 ve Samsung Galaxy S24 modelleri,Ilık sabunlu suyla yıkanabilir.,,149.00 TL,Siyah lacivert ve şeffaf renkler stokta.

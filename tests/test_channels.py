@@ -13,6 +13,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+os.environ["MAILBOT_RAG_OFFLINE"] = "1"  # retrieval uses keyword search only: no Ollama in tests
 os.environ.pop("CANKAYA_EMAIL", None)
 os.environ.pop("CANKAYA_PASSWORD", None)
 
