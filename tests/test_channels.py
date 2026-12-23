@@ -159,7 +159,7 @@ def marketplace_checks():
             pages.append(page)
             return httpx.Response(200, json={"data": [{"issueNumber": 500 + page, "lastContent": "Soru"}],
                                              "currentPage": page, "totalPageCount": 5})
-        if request.url.path == "/claims/merchantId/m-1":
+        if request.url.path == "/claims/merchantId/m-1/status/AwaitingAction":
             return httpx.Response(200, json=[{"number": "CLM-1", "claimType": "Iade", "claimDate": "2026-12-01T10:00:00",
                                               "orderNumber": "2041"}])
         return httpx.Response(200, json={})

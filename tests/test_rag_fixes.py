@@ -373,10 +373,12 @@ def account_deletion_checks():
     hist.record("ebay", "stay_buyer", "in", "m2", "Mug", "Is it dishwasher safe?")
     hist.record("trendyol", "gone_buyer", "in", "t1", "Kupa", "Başka kanal")
     os.environ["EBAY_VERIFICATION_TOKEN"], os.environ["EBAY_DELETION_ENDPOINT"] = "tok-0123456789", "https://x.example/d"
+    real, app_mod.valid_notification = app_mod.valid_notification, lambda *args: True  # the signature: test_ready.py
     try:
         notice = {"notification": {"notificationId": "n-1", "data": {"username": "gone_buyer", "userId": "u1"}}}
         assert client.post("/ebay/account-deletion", json=notice).status_code == 204
     finally:
+        app_mod.valid_notification = real
         os.environ["EBAY_VERIFICATION_TOKEN"] = os.environ["EBAY_DELETION_ENDPOINT"] = ""
     left = hist._read()
     assert not [e for e in left if e["channel"] == "ebay" and e["person"] == rag.person_hash("gone_buyer")]

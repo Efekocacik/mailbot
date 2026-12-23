@@ -1,6 +1,7 @@
 import imaplib
 import re
 import smtplib
+import ssl
 import threading
 import time
 from email import message_from_bytes
@@ -12,6 +13,9 @@ import metrics
 import rag
 from ebay import EbayProcessor, missing_ebay_config
 from llm import PARSE_FAILED, generate_reply, missing_config
+from rules import PLACEHOLDER, detect_injection
+
+NET_TIMEOUT = 30
 
 
 class EmailBot:
@@ -154,7 +158,8 @@ class EmailBot:
     def _check_imap(self, settings):
         seen_ids = self.storage.get_seen_ids()
 
-        imap = imaplib.IMAP4_SSL(settings["imap_host"], int(settings["imap_port"]))
+        imap = imaplib.IMAP4_SSL(settings["imap_host"], int(settings["imap_port"]),
+                                 ssl_context=ssl.create_default_context(), timeout=NET_TIMEOUT)
         try:
             imap.login(settings["email"], settings["app_password"])
             imap.select("INBOX")
@@ -207,6 +212,17 @@ class EmailBot:
             self.storage.add_seen_id(message_id)
             return True
 
+        blocked = "Boş e-posta: cevap yazılmadı" if not body else \
+            "Prompt injection tespit edildi: modele verilmedi, kendiniz cevaplayın" \
+            if detect_injection(f"{subject}\n{body}") else ""
+        if blocked:
+            self.storage.add_log({
+                "from": from_addr, "subject": subject, "snippet": body[:200],
+                "reply_text": "", "status": "skipped", "reason": blocked,
+            })
+            self.storage.add_seen_id(message_id)
+            return True
+
         started = time.perf_counter()
         try:
             decision = generate_reply(settings, from_addr, subject, body[:6000])
@@ -236,6 +252,14 @@ class EmailBot:
             return True
 
         reply_text = (decision.get("reply") or "").strip()
+        if not reply_text or PLACEHOLDER.search(reply_text):
+            self.storage.add_log({
+                "from": from_addr, "subject": subject, "snippet": body[:200],
+                "reply_text": reply_text, "status": "error", "model": model_used,
+                "reason": "Model eksik bir cevap yazdı, gönderilmedi",
+            })
+            self.storage.add_seen_id(message_id)
+            return True
 
         if settings.get("dry_run"):
             metrics.record_send("mail", "dry_run", True, route="auto")
@@ -288,7 +312,7 @@ class EmailBot:
             m["References"] = (refs + " " + orig_mid).strip()
         m["Message-ID"] = make_msgid()
 
-        with smtplib.SMTP(settings["smtp_host"], int(settings["smtp_port"])) as server:
-            server.starttls()
+        with smtplib.SMTP(settings["smtp_host"], int(settings["smtp_port"]), timeout=NET_TIMEOUT) as server:
+            server.starttls(context=ssl.create_default_context())
             server.login(settings["email"], settings["app_password"])
             server.sendmail(settings["email"], [to_addr], m.as_string())

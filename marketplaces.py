@@ -25,6 +25,8 @@ TRENDYOL_MIN_ANSWER, MAX_ANSWER = 10, 2000
 SHOP_WINDOW_DAYS = 30
 TRENDYOL_WINDOW_DAYS = 14  # Trendyol accepts at most two weeks between startDate and endDate
 HEPSIBURADA_QUESTION_PAGES = 3
+TRENDYOL_VOID = {"Cancelled", "UnPacked", "UnSupplied", "Returned"}  # packages that are not a sale
+MAX_ORDER_PAGES = 20  # shortcut: 30-day totals stop at 20 pages per window, raise for a shop over about 4000 orders
 
 
 class MarketplaceError(RuntimeError):
@@ -64,7 +66,8 @@ class ApiClient:
                 response = http.request(method, url, **kwargs)
         except httpx.HTTPError as e:
             raise MarketplaceError(f"{context}: bağlantı kurulamadı ({type(e).__name__})") from None
-        if response.status_code in (401, 403):
+        # Trendyol's stage gateway answers 503, not 403, to an IP address that is not on its list.
+        if response.status_code in (401, 403) or (response.status_code == 503 and self.env == "stage"):
             # The hint comes before the body: metrics.short_detail keeps only the text up to "(HTTP nnn)".
             raise MarketplaceError(f"{context}: {self.auth_hint()} (HTTP {response.status_code}): {response.text[:300]}")
         if response.status_code >= 400:
@@ -149,25 +152,47 @@ class TrendyolClient(ApiClient):
                          params={"claimItemStatus": "WaitingInAction", "size": 50, "page": 0})
         return data.get("content") or []
 
-    def order(self, order_number):
+    def _packages(self, context, **params):
         # v1 /orders was shut down on 15 October 2026; v2 is the only order list now.
-        data = self._api("GET", f"/order/sellers/{self.seller}/v2/orders", "Trendyol siparişi okunamadı",
-                         params={"orderNumber": order_number, "size": 1})
-        rows = data.get("content") or []
-        return self.summarize(rows[0]) if rows else None
+        rows = []
+        for page in range(MAX_ORDER_PAGES):
+            data = self._api("GET", f"/order/sellers/{self.seller}/v2/orders", context,
+                             params={**params, "size": 200, "page": page})
+            rows += data.get("content") or []
+            if page + 1 >= int(data.get("totalPages") or 0):
+                break
+        return rows
 
-    def shop(self):
+    @staticmethod
+    def _windows():
         """The last 30 days in windows of at most two weeks, since Trendyol rejects a longer range.
         Windows are half-open (endDate is one ms before the next startDate) so no package is counted twice."""
         now = datetime.now(timezone.utc)
-        start, totals = now - timedelta(days=SHOP_WINDOW_DAYS), []
+        start = now - timedelta(days=SHOP_WINDOW_DAYS)
         while start < now:
             end = min(start + timedelta(days=TRENDYOL_WINDOW_DAYS), now)
-            data = self._api("GET", f"/order/sellers/{self.seller}/v2/orders", "Trendyol satışları okunamadı", params={
-                "startDate": int(start.timestamp() * 1000), "endDate": int(end.timestamp() * 1000) - 1, "size": 200, "page": 0})
-            totals += [float(self.amount(o) or 0) for o in data.get("content") or []]
+            yield {"startDate": int(start.timestamp() * 1000), "endDate": int(end.timestamp() * 1000) - 1}
             start = end
-        return shop_from(totals)
+
+    def order(self, order_number):
+        """One order can be several packages (split shipment, part cancelled): the live ones are added up."""
+        context = "Trendyol siparişi okunamadı"
+        rows = self._packages(context, orderNumber=order_number)
+        if not rows:  # without dates the service may only look at the last week
+            rows = [row for window in self._windows() for row in self._packages(context, orderNumber=order_number, **window)]
+        if not rows:
+            return None
+        packages = [r for r in rows if r.get("status") not in TRENDYOL_VOID] or rows[:1]
+        order = self.summarize(packages[0])
+        order["items"] = [line.get("productName", "") for r in packages for line in r.get("lines") or []]
+        if len(packages) > 1:
+            order["total"] = round(sum(float(self.amount(r) or 0) for r in packages), 2)
+        return order
+
+    def shop(self):
+        return shop_from([float(self.amount(row) or 0) for window in self._windows()
+                          for row in self._packages("Trendyol satışları okunamadı", **window)
+                          if row.get("status") not in TRENDYOL_VOID])
 
     @staticmethod
     def amount(raw):
@@ -176,10 +201,12 @@ class TrendyolClient(ApiClient):
 
     @classmethod
     def summarize(cls, raw):
+        # originShipmentDate is when the package was created, not shipped; the history has the real hand-over.
+        shipped = next((h.get("createdDate") for h in raw.get("packageHistories") or [] if h.get("status") == "Shipped"), None)
         name = f"{raw.get('customerFirstName') or ''} {raw.get('customerLastName') or ''}".strip()
         return _order(raw.get("orderNumber"), name, name, [line.get("productName", "") for line in raw.get("lines") or []],
                       cls.amount(raw), raw.get("currencyCode") or "TRY", raw.get("status", ""),
-                      raw.get("cargoTrackingNumber") or "", raw.get("cargoProviderName") or "", raw.get("originShipmentDate"))
+                      raw.get("cargoTrackingNumber") or "", raw.get("cargoProviderName") or "", shipped)
 
 
 # ---- Hepsiburada -----------------------------------------------------------------
@@ -214,27 +241,46 @@ class HepsiburadaClient(ApiClient):
                          files={"Answer": (None, text[:MAX_ANSWER])})
 
     def claims(self):
-        begin = (datetime.now() - timedelta(days=14)).strftime("%Y-%m-%d %H:%M")
-        return _rows(self._api("GET", "orders", f"/claims/merchantId/{self.merchant}", "Hepsiburada talepleri okunamadı",
-                               params={"beginDate": begin, "offset": 0, "limit": 50}))
+        now = datetime.now()  # AwaitingAction: settled claims are left out
+        return _rows(self._api("GET", "orders", f"/claims/merchantId/{self.merchant}/status/AwaitingAction",
+                               "Hepsiburada talepleri okunamadı", params={
+                                   "beginDate": (now - timedelta(days=14)).strftime("%Y-%m-%d %H:%M"),
+                                   "endDate": now.strftime("%Y-%m-%d %H:%M"), "offset": 0, "limit": 50}))
 
     def order(self, order_number):
         raw = self._api("GET", "orders", f"/orders/merchantid/{self.merchant}/ordernumber/{order_number}",
                         "Hepsiburada siparişi okunamadı")
-        return self.summarize(raw, order_number) if raw else None
+        if not raw:
+            return None
+        order = self.summarize(raw, order_number)
+        number = next((i["packageNumber"] for i in raw.get("items") or [] if i.get("packageNumber")), "")
+        if number and not order["tracking_number"]:
+            try:
+                package = self._api("GET", "orders", f"/packages/merchantid/{self.merchant}/packagenumber/{number}",
+                                    "Hepsiburada paketi okunamadı")
+            except MarketplaceError:  # the order is still worth showing without its tracking number
+                package = {}
+            package = next(iter(package), {}) if isinstance(package, list) else package
+            order["tracking_number"] = package.get("trackingInfoCode") or ""
+            order["carrier"] = package.get("cargoCompany") or order["carrier"]
+        return order
 
     @staticmethod
     def summarize(raw, order_number):
-        # OrderRepresentation: items[].name and totalPrice as Money; tracking and ship date live on the package
-        # endpoints, so they are usually empty here.
+        # OrderRepresentation: items[].name and totalPrice as Money, one per line and no order total; the tracking
+        # number is on the package endpoint, and no endpoint gives the ship date by order.
         items = raw.get("items") or []
         first = items[0] if items else {}
         price = raw.get("totalPrice") or first.get("totalPrice")
+        lines = [_money(i.get("totalPrice")) for i in items]
+        total = _money(raw.get("totalPrice"))
+        if total is None and lines and None not in lines:
+            total = round(sum(float(line) for line in lines), 2)
         customer = raw.get("customer") or {}
         name = customer.get("name") or raw.get("customerName") or ""
         currency = (price.get("currency") if isinstance(price, dict) else None) or raw.get("currency") or "TRY"
         return _order(order_number, name, name, [i.get("name") or i.get("productName") or "" for i in items],
-                      _money(price), currency, raw.get("status") or first.get("status") or "",
+                      total, currency, raw.get("status") or first.get("status") or "",
                       first.get("cargoTrackingNumber") or first.get("trackingNumber") or "",
                       first.get("cargoCompany") or "", first.get("shippedDate") or raw.get("shippedDate"))
 
@@ -269,7 +315,10 @@ class AmazonClient(ApiClient):
 
     def _api(self, path, context, params):
         return self._call("GET", self.host + path, context, params=params,
-                          headers={"x-amz-access-token": self._token(), "Accept": "application/json"})
+                          headers={
+                              "x-amz-access-token": self._token(), "Accept": "application/json",
+                              "User-Agent": "MailBot/1.0 (Language=Python)",  # both are required by the SP-API docs
+                              "x-amz-date": datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")})
 
     def order(self, order_id):
         data = self._api(f"{AMAZON_ORDERS}/{order_id}", "Amazon siparişi okunamadı",
@@ -279,10 +328,16 @@ class AmazonClient(ApiClient):
 
     def shop(self):
         start = (datetime.now(timezone.utc) - timedelta(days=SHOP_WINDOW_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
-        data = self._api(AMAZON_ORDERS, "Amazon satışları okunamadı", {
-            "createdAfter": start, "marketplaceIds": self.marketplace, "includedData": "PROCEEDS", "maxResultsPerPage": 100})
-        return shop_from(float(((o.get("proceeds") or {}).get("grandTotal") or {}).get("amount") or 0)
-                         for o in data.get("orders") or [])
+        params = {"createdAfter": start, "marketplaceIds": self.marketplace, "includedData": "PROCEEDS", "maxResultsPerPage": 100}
+        orders = []
+        for _ in range(MAX_ORDER_PAGES):  # also the burst limit of searchOrders
+            data = self._api(AMAZON_ORDERS, "Amazon satışları okunamadı", params)
+            orders += data.get("orders") or []
+            token = (data.get("pagination") or {}).get("nextToken")
+            if not token:
+                break
+            params["paginationToken"] = token
+        return shop_from(float(((o.get("proceeds") or {}).get("grandTotal") or {}).get("amount") or 0) for o in orders)
 
     @staticmethod
     def summarize(raw):

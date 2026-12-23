@@ -124,10 +124,10 @@
     .btn.ghost { border-color: transparent; background: transparent; color: var(--muted); }
     .btn.ghost:hover { color: var(--text); background: var(--hover); }
     .btn.danger { color: var(--err); }
-    input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="search"], select, textarea {
+    input[type="text"], input[type="email"], input[type="password"], input[type="number"], input[type="search"], html select, html textarea { /* html: outranks the Tailwind reset, which loads later */
       font: inherit; font-size: 13.5px; width: 100%; padding: 8px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-2); color: var(--text);
     }
-    textarea { resize: vertical; line-height: 1.5; }
+    html textarea { resize: vertical; line-height: 1.5; }
     input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
     .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace !important; font-size: 12.5px !important; }
     .row { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 12px; }
@@ -515,13 +515,6 @@
                   </div>
                 </label>
                 <label id="ckTemplateWrap">Şablon <select id="ckTemplate"></select></label>
-                <label id="ckLanguageWrap" hidden>Dil
-                  <select id="ckLanguage">
-                    <option value="auto">Gönderenin dili</option>
-                    <option value="tr">Türkçe</option>
-                    <option value="en">İngilizce</option>
-                  </select>
-                </label>
               </div>
               <!-- every channel: the tone used by "Taslak Oluştur" and by "Üslubu Uygula" -->
               <div class="row tone-row" id="toneRow">
@@ -532,6 +525,13 @@
                     <option value="friendly">Samimi</option>
                     <option value="short">Çok kısa</option>
                     <option value="apologetic">Özür dileyen</option>
+                  </select>
+                </label>
+                <label id="ckLanguageWrap">Cevap dili
+                  <select id="ckLanguage">
+                    <option value="auto">Gönderenin dili</option>
+                    <option value="tr">Türkçe</option>
+                    <option value="en">İngilizce</option>
                   </select>
                 </label>
                 <div class="tone-apply"><button class="btn" id="rewriteBtn" type="button"
@@ -628,7 +628,7 @@
         <ol class="help-list">
           <li><a href="https://developer.ebay.com/signin" target="_blank" rel="noopener">developer.ebay.com</a> adresinde geliştirici hesabı açın.</li>
           <li><strong>Application Keys</strong> sayfasında <em>Production</em> anahtar seti oluşturun: App ID = Client ID, Cert ID = Client Secret.</li>
-          <li><strong>User Tokens</strong> sayfasından satıcı hesabınızla izin verin. Kapsamlar: <code>commerce.message</code>, <code>sell.fulfillment</code>, <code>sell.finances</code>.</li>
+          <li>Client ID ve Client Secret'ı kaydedin, sonra terminalde <code>.venv/bin/python3 ebay_setup.py</code> çalıştırın: satıcı hesabınızla izin verirsiniz, Refresh Token kendiliğinden kaydedilir. Kapsamlar: <code>commerce.message</code>, <code>sell.fulfillment</code>, <code>sell.finances</code>.</li>
           <li>eBay'in istediği "Marketplace Account Deletion" bildirimini geliştirici panelinden ayarlayın.</li>
         </ol>
         <div class="row mt-3">
@@ -655,7 +655,7 @@
           </label>
         </div>
         <p class="hint">eBay cevapları İngiliz İngilizcesiyle, varsayılan olarak çok nazik ve sıcak bir üslupla yazılır; üslubu
-          "Üslup ve imza" kartından değiştirebilirsiniz.</p>
+          "Üslup, dil ve imza" kartından değiştirebilirsiniz.</p>
       </div>
 
       <div class="card" data-channel="ebay">
@@ -803,7 +803,7 @@
 
       <!-- ---------- ortak: pazaryerleri ---------- -->
       <div class="card" data-channel="ebay trendyol hepsiburada amazon">
-        <h2>Üslup ve imza</h2>
+        <h2>Üslup, dil ve imza</h2>
         <p class="hint">Taslaklar bu üslupla yazılır. Mesaj ekranında başka bir üslup seçip <strong>Üslubu Uygula</strong> ile
           metni yeniden yazdırabilirsiniz; farklar kelime kelime gösterilir. Sayılar, tarihler, tutarlar, takip numaraları ve
           bağlantılar hiçbir üslupta değişmez. Üslup metinleri proje klasöründeki <code>tones.json</code> dosyasındadır.
@@ -816,6 +816,13 @@
               <option value="friendly">Samimi</option>
               <option value="short">Çok kısa</option>
               <option value="apologetic">Özür dileyen</option>
+            </select>
+          </label>
+          <label>Varsayılan cevap dili
+            <select id="marketplace_language" data-s>
+              <option value="auto">Müşterinin dili (otomatik)</option>
+              <option value="tr">Türkçe</option>
+              <option value="en">İngilizce</option>
             </select>
           </label>
           <label>Mağaza imzası (isteğe bağlı; boşsa kapanışta isim olmaz)
@@ -1360,7 +1367,6 @@ async function loadSettings() {
   updateDryIndicators();
   applyToneDefault();
   setTone($("composeTone"), s.webmail_tone || "formal");
-  $("ckLanguage").value = s.webmail_language || "auto";
 }
 
 // ---- üslup ----------------------------------------------------------------------
@@ -1388,6 +1394,9 @@ function setTone(select, key) {
 // The reply card's tone starts at the channel's default: webmail_tone for Webmail, marketplace_tone elsewhere.
 function applyToneDefault() {
   setTone($("ckTone"), currentChannel === "cankaya" ? settingsCache.webmail_tone || "formal" : settingsCache.marketplace_tone || "warm");
+  const cankaya = currentChannel === "cankaya";
+  $("ckLanguage").value = (cankaya ? settingsCache.webmail_language : settingsCache.marketplace_language) || "auto";
+  $("ckLanguageWrap").hidden = cankaya && ckMode === "template"; // academic templates are Turkish only
 }
 
 function updateDryIndicators() {
@@ -2290,7 +2299,7 @@ const replyRewriter = makeToneRewriter(
   { box: "dReply", btn: "rewriteBtn", tone: "ckTone", wrap: "dDiffWrap", diff: "dDiff", stats: "dDiffStats", undo: "dUndo", msg: "dRewriteMsg" },
   {
     disarm: disarmSend,
-    language: () => (currentChannel === "cankaya" ? $("ckLanguage").value : "auto"),
+    language: () => ($("ckLanguageWrap").hidden ? "auto" : $("ckLanguage").value),
     target: () => {
       if (!currentMessage) return null;
       const id = currentMessage.id, channel = currentChannel;

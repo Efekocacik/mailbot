@@ -1,6 +1,7 @@
 import base64
 import binascii
 import hashlib
+import json
 import os
 import re
 import secrets
@@ -10,6 +11,7 @@ from urllib.parse import urlparse
 import uvicorn
 from dotenv import load_dotenv
 from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -19,8 +21,8 @@ load_dotenv()
 from adapters import ACADEMIC_TEMPLATES, MarketplaceError, build_adapters, detect_language  # noqa: E402
 from bot import EmailBot  # noqa: E402
 from ebay import (  # noqa: E402
-    REFUND_REASONS, EbayProcessor, approve_refund, build_prompts, gather_evidence, missing_ebay_config,
-    refund_rule_problems, reject_refund,
+    REFUND_REASONS, EbayClient, EbayError, EbayProcessor, approve_refund, build_prompts, gather_evidence,
+    missing_ebay_config, refund_rule_problems, reject_refund, valid_notification,
 )
 from ebay import test_connection as ebay_test_connection  # noqa: E402
 from llm import (  # noqa: E402
@@ -130,6 +132,9 @@ def save_settings(data: dict = Body(default={})):
     for field in ("rag_enabled", "history_enabled"):
         if field in data:
             data[field] = bool(data[field])
+    for field in ("marketplace_language", "webmail_language"):
+        if field in data and data[field] not in ("auto", "tr", "en"):
+            data.pop(field)
     if "rag_embed_model" in data:
         data["rag_embed_model"] = str(data["rag_embed_model"] or "").strip()[:80] or "bge-m3"
     storage.update_settings(data)
@@ -740,10 +745,15 @@ async def ebay_deletion_notice(request: Request):
     token, endpoint = _deletion_config()
     if not token or not endpoint:
         return JSONResponse({"message": "Hesap silme bildirimi ayarlı değil."}, status_code=503)
-    try:
-        payload = await request.json()
-    except ValueError:
-        return JSONResponse({"message": "Geçersiz JSON"}, status_code=400)
+    raw = await request.body()
+    try:  # only eBay may order a deletion; 412 tells it the signature failed, 500 makes it try again later
+        signed = await run_in_threadpool(valid_notification, raw, request.headers.get("x-ebay-signature"),
+                                         EbayClient(storage.get_settings()))
+    except EbayError as e:
+        return JSONResponse({"message": f"İmza anahtarı alınamadı: {e}"}, status_code=500)
+    if not signed:
+        return JSONResponse({"message": "X-EBAY-SIGNATURE geçersiz"}, status_code=412)
+    payload = json.loads(raw)
     notification = payload.get("notification") if isinstance(payload, dict) else None
     data = notification.get("data") if isinstance(notification, dict) else None
     username = str(data.get("username") or "").strip() if isinstance(data, dict) else ""

@@ -267,7 +267,7 @@ DEFAULTS = {'_note': 'Türkçe/İngilizce kök sözlüğü: yerel, düzenlenebil
                                   'past_tail': ['m', 'n', 'K', 'nIz', 'lEr'],
                                   'reported_past': ['mIş'],
                                   'reported_tail': ['DIr', 'Iz', 'Im', 'sInIz', 'lEr'],
-                                  'negators': ['değil', 'yok', 'hayır'],
+                                  'negators': ['değil', 'yok', 'hayır', 'olanaksız', 'imkânsız', 'dışındadır'],
                                   'negator_tail': ['DIr', 'DI', 'Iz', 'Im', 'sIn', 'sInIz', 'lEr', 'mIş', 'mIştIr', 'DIrlEr'],
                                   'coordinators': ['ve', 'veya', 'yahut', 'ya', 'hem', 'ile'],
                                   'negating_after': ['yerine'],
@@ -1037,12 +1037,20 @@ def scores(text):
     return {"tr": round(tr, 2), "en": round(en, 2)}
 
 
+# Common words of other languages that are not Turkish or English words: they only stop a wrong 'tr' or 'en'.
+FOREIGN = frozenset("""hola gracias pedido donde dónde está todavía llegado quiero pero por porque mucho los las
+ich nicht mein meine ist und wo bitte danke habe bestellung bonjour merci commande où est mon vous votre avec
+il mio ordine dove grazie sono arrivato non che""".split())
+
+
 def detect_language(text):
     """('tr' | 'en' | '', confidence 0-1). '' when the text is too short or too mixed to tell."""
     s = scores(text)
     top = max(s, key=s.get)
     other = s["en" if top == "tr" else "tr"]
     if s[top] < load().min_score or s[top] == other:
+        return "", 0.0
+    if sum(casefold(w) in FOREIGN for w in WORD.findall(str(text or ""))) >= max(2, s[top]):
         return "", 0.0
     confidence = (s[top] - other) / s[top] * min(1.0, s[top] / 4)
     return top, round(confidence, 2)

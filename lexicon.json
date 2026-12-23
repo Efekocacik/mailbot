@@ -66,7 +66,7 @@
       "past_tail": ["m", "n", "K", "nIz", "lEr"],
       "reported_past": ["mIş"],
       "reported_tail": ["DIr", "Iz", "Im", "sInIz", "lEr"],
-      "negators": ["değil", "yok", "hayır"],
+      "negators": ["değil", "yok", "hayır", "olanaksız", "imkânsız", "dışındadır"],
       "negator_tail": ["DIr", "DI", "Iz", "Im", "sIn", "sInIz", "lEr", "mIş", "mIştIr", "DIrlEr"],
       "coordinators": ["ve", "veya", "yahut", "ya", "hem", "ile"],
       "negating_after": ["yerine"],
