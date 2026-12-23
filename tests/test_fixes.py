@@ -134,8 +134,8 @@ class FakeBotImap:
     flags = {}  # eid -> set of flags, shared, like a real server
     fetch_modes = []
 
-    def __init__(self, host, port):
-        pass
+    def __init__(self, host, port, ssl_context=None, timeout=None):
+        assert ssl_context is not None, "the server certificate must be checked"
 
     def login(self, user, password):
         pass
@@ -443,6 +443,7 @@ def account_deletion_checks():
     assert client.get("/ebay/account-deletion?challenge_code=abc").status_code == 503, "off until configured"
     token, endpoint = "Sahte-Dogrulama-Anahtari-0123456789abcdef", "https://ornek.example/ebay/account-deletion"
     os.environ["EBAY_VERIFICATION_TOKEN"], os.environ["EBAY_DELETION_ENDPOINT"] = token, endpoint
+    real, app_mod.valid_notification = app_mod.valid_notification, lambda *args: True  # the signature: test_ready.py
     try:
         res = client.get("/ebay/account-deletion?challenge_code=a8628072-3d33-45ee-9004-bee86830a22d")
         expected = hashlib.sha256(("a8628072-3d33-45ee-9004-bee86830a22d" + token + endpoint).encode()).hexdigest()
@@ -467,6 +468,7 @@ def account_deletion_checks():
         with open(os.path.join(tmp, "events.jsonl"), encoding="utf-8") as f:
             assert "gone_buyer" not in f.read().lower()
     finally:
+        app_mod.valid_notification = real
         os.environ["EBAY_VERIFICATION_TOKEN"] = os.environ["EBAY_DELETION_ENDPOINT"] = ""
     print("OK  eBay account deletion: the challenge hash is right and a notice purges that buyer's logs and refunds")
 
@@ -485,7 +487,7 @@ def expired_token_checks():
         ebay.EbayClient({"ebay_client_id": "id", "ebay_client_secret": "s", "ebay_refresh_token": "old"})._access_token()
         raise AssertionError("an expired token must raise")
     except ebay.EbayError as e:
-        assert "süresi dolmuş" in str(e) and "User Tokens" in str(e) and "invalid_grant" in str(e)
+        assert "süresi dolmuş" in str(e) and "ebay_setup.py" in str(e) and "invalid_grant" in str(e)
     finally:
         ebay.urllib.request.urlopen = real
 
@@ -630,7 +632,16 @@ def nested_reply_checks():
     quote = '{"should_reply": true, "reply": "He said "hi"", "refund": {"recommend": true, "reason": "OTHER"}}'
     assert llm.parse_json(cut) is None and llm.parse_json(quote) is None, (llm.parse_json(cut), llm.parse_json(quote))
     assert llm._parse_decision(cut)["reason"] == llm.PARSE_FAILED
-    print("OK  nested or doubled JSON answers (stray </think>) parse; plain replies are untouched")
+    # Seen with qwen3.5:4b on 23 Dec 2026: no quotes round the key. The raw text became the draft.
+    bare = llm.parse_json('{reply: "Dear Emma,\\n\\nso sorry, reply: soon.", needs_approval: true}')
+    assert bare == {"reply": "Dear Emma,\n\nso sorry, reply: soon.", "needs_approval": True}, bare
+    real, llm._call_ollama = llm._call_ollama, lambda *args, **kwargs: '{"reply": "Dear Emma'
+    try:
+        assert llm.local_draft({}, "s", "u", "yedek") == ("yedek", "offline-dummy", True), "broken JSON is never a draft"
+        assert "bozuk JSON" in llm.local_errors()[0][1]
+    finally:
+        llm._call_ollama = real
+    print("OK  nested, doubled or unquoted JSON answers parse; broken JSON never becomes a draft")
 
 
 def main():

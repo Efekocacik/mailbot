@@ -32,11 +32,20 @@ Her kanalın **Ayarlar** sayfasının altında iki düğme vardır:
 
 ## Kurulum
 
+Gerekenler: Python 3.11 veya üstü (3.15.2 ile denendi) ve [Ollama](https://ollama.com/download).
+
+**Tek adımda (macOS / Linux):** `baslat.command` dosyasına çift tıklayın ya da terminalde `./baslat.command` yazın. Paketleri
+kurar, modelleri proje klasöründeki `ollama-models/` içine indirir (ilk seferde yaklaşık 5,1 GB), Ollama'yı ve uygulamayı başlatır.
+
+**Elle:**
+
 ```bash
-cd mail-bot
+cd mailbot
 python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r requirements.txt    # sürümler sabittir
+OLLAMA_MODELS="$PWD/ollama-models" ollama serve    # ayrı bir terminalde açık kalsın
+ollama pull qwen3.5:4b && ollama pull bge-m3
 python3 app.py
 ```
 
@@ -50,7 +59,8 @@ gelen istek (DNS rebinding) HTTP 400 alır. Başka bir ad gerekiyorsa (ör. eBay
 - `app.py`: FastAPI sunucusu ve kanal uçları.
 - `adapters.py`: `BaseChannelAdapter`, satıcı kanallarının ortak `CommerceAdapter` sınıfı, `Mailbox` ve Webmail asistanı.
 - `marketplaces.py`: Trendyol, Hepsiburada ve Amazon API istemcileri.
-- `ebay.py`: eBay API'leri, iade kuralları, kanıt kontrolü, otomatik bot akışı.
+- `ebay.py`: eBay API'leri, iade kuralları, kanıt kontrolü, iade ve bildirim imzaları, otomatik bot akışı.
+- `ebay_setup.py`: eBay Refresh Token'ını ve (İngiltere/AB satıcıları için) iade imza anahtarını bir kez alan terminal aracı.
 - `proof.py`: kanalların sahte sunucuya karşı örnek akışı.
 - `rules.py`: prompt injection filtresi ve `AcademicRuleEngine`; hepsi deterministik regex.
 - `llm.py`: sağlayıcılar ve yerel taslak zinciri (`qwen3.5:4b` → `llama3.2:3b` → etiketli hazır yedek metin).
@@ -66,8 +76,10 @@ Gelen Kutusu'ndaki taslaklar, seçili bulut sağlayıcısından bağımsız olar
 - **Deneme modu varsayılan olarak açıktır**; açıkken hiçbir şey gönderilmez.
 - Gelen Kutusu'ndan her gönderim **iki tıklama** ister. İlk tıklama yalnızca o metne bağlı, tek kullanımlık bir onay
   üretir. Onayın süresi yoktur; metin değişirse, onay kullanılırsa ya da aynı mesaj için yenisi istenirse geçersiz olur. Aynı mesaja iki kez cevap verilemez.
-- **Prompt injection** bulunan mesaj modele verilmez, şablon da doldurulmaz. Cevabı ancak kendiniz yazabilirsiniz; eBay
-  botunda bu mesajlardan gelen iade önerisi yok sayılır.
+- **Prompt injection** bulunan mesaj modele verilmez, şablon da doldurulmaz. Cevabı ancak kendiniz yazabilirsiniz; bu,
+  otomatik botlarda da geçerlidir.
+- **Otomatik cevap** boş mesaja ve yalnız teşekkür eden mesaja yazılmaz. Modelin metninde iade, değişim veya indirim kararı ya da
+  doldurulmamış bir yer (`[Müşteri Adı]`) varsa gönderilmez, satıcıya bırakılır.
 - Başka bir siteden gelen POST istekleri reddedilir; başka bir alan adıyla (`Host`) gelen her istek HTTP 400 alır.
 - eBay iadesinin onayı tek bir kilitli adımda "bekliyor"dan "işleniyor"a geçer: çift tıklama veya iki sekme aynı iadeyi iki kez
   yapamaz. Beklenmeyen bir hata iadeyi "başarısız" yapar ve Seller Hub'dan kontrol etmenizi söyler.
@@ -109,12 +121,14 @@ bulut servisine gitmez, API anahtarı ve ücret yoktur.
 
 ```bash
 brew install ollama
-ollama serve                 # ayrı bir terminalde açık kalsın
-ollama pull qwen3.5:4b       # ~4 GB, bir kez
+OLLAMA_MODELS="$PWD/ollama-models" ollama serve    # proje klasöründen, ayrı bir terminalde açık kalsın
+ollama pull qwen3.5:4b       # cevap ve fotoğraf modeli, 4,0 GB
+ollama pull bge-m3           # RAG gömme modeli, 1,2 GB
+ollama pull llama3.2:3b      # isteğe bağlı yedek model, 2 GB
 ```
 
-Modelleri harici diske koymak için `ollama serve` komutunu
-`OLLAMA_MODELS=/Volumes/SanDisk/ollama/models ollama serve` şeklinde başlatın.
+Modeller proje klasöründeki `ollama-models/` içinde durur; git'e girmez (GitHub'ın 100 MB dosya sınırı) ve `ollama pull` ile
+yeniden iner. Ollama zaten başka bir klasörle çalışıyorsa (ör. menü çubuğu uygulaması) modeller onun klasörüne iner.
 
 - Arayüzde Yapay zeka → **Ollama** seçiliyken kurulu modeller listelenir. Ayarlı ana model veya yedek model
   (varsayılan `llama3.2:3b`) kurulu değilse altında uyarı çıkar, ör. "Yedek model 'llama3.2:3b' kurulu değil:
@@ -123,8 +137,8 @@ Modelleri harici diske koymak için `ollama serve` komutunu
 - Ollama'nın yerel API'si (`/api/generate`) kullanılır; modelin "düşünme" adımı kapatılır
   (`think: false`). Apple Silicon'daki MLX motoru JSON modunu desteklemediğinde (HTTP 501) bot
   JSON modu olmadan tekrar dener.
-- Hız (Apple M4 / 16 GB, `qwen3.5:4b`, `tests/benchmark.py`, 26 vaka, 11 model vakası, 7 Aralık 2026): model yolu
-  ortalama 5,4 sn, p90 9,3 sn; şablon, kural ve engelleme yolları 1 ms'nin altında. Asıl ölçüm `tests/benchmark.py`'dir;
+- Hız (Apple M4 / 16 GB, `qwen3.5:4b`, `tests/benchmark.py`, 26 vaka, 11 model vakası, 23 Aralık 2026): model yolu
+  ortalama 7,9 sn, p90 9,4 sn; model hazır ve makine boşken 2,7 sn (11 Aralık), makine aşırı yüklüyken 26 sn; şablon, kural ve engelleme yolları 1 ms'nin altında. Asıl ölçüm `tests/benchmark.py`'dir;
   `tests/check_local_llm.py` beş örnek mesajla yapılan eski, kısa kontroldür.
 - Ürün bilgilerini (malzeme, bakım, ölçü) "Yapay zekaya ek talimat" alanına yazın; model bu
   bilgileri uydurmaz, bilmediğinde kontrol edip döneceğini söyler.
@@ -187,8 +201,8 @@ Arama kalitesi (gerçek `bge-m3` gerekir, `run_all` içinde değildir; Ollama'n�
 .venv/bin/python3 tests/run_all.py
 ```
 
-Sekiz paketi çalıştırır: **128 test grubu (28 kanal + 12 eBay + 18 düzeltme + 20 üslup + 9 sözlük + 17 metrik + 15 RAG
-çekirdeği + 9 RAG uygulaması)**, ağ bağlantısı, anahtar ve Ollama gerektirmez (`MAILBOT_RAG_OFFLINE=1`: arama yalnız
+On paketi aynı anda çalıştırır: **148 test grubu (28 kanal + 12 eBay + 18 düzeltme + 20 üslup + 9 sözlük + 17 metrik + 15 RAG
+çekirdeği + 9 RAG uygulaması + 11 RAG düzeltmesi + 9 teslim öncesi)**, ağ bağlantısı, anahtar ve Ollama gerektirmez (`MAILBOT_RAG_OFFLINE=1`: arama yalnız
 BM25 ile çalışır). Sonucu
 `data/test_report.json` dosyasına yazar (Metrikler sayfası bu raporu gösterir). Paketler tek tek de çalıştırılabilir:
 
@@ -212,6 +226,10 @@ BM25 ile çalışır). Sonucu
 - `tests/test_rag_fixes.py`: inceleme düzeltmeleri (maskeli Trendyol adıyla müşteriler arası geçmiş sızmaması, önek
   çakışmalı alakasız soru, aralık/fiyat/yıl/para birimi kontrolü, şifre maskeleme, kayıt kapalıyken süre dolumu, mesaj
   zamanı, yüklemede seçilen kanal ve üzerine yazma, eBay hesap silmede geçmiş, otomatik cevap uyarısı, sayfa).
+
+- `tests/test_ready.py`: teslim öncesi düzeltmeler (boş, teşekkür, yarım veya karar içeren otomatik cevabın gitmemesi, cevap
+  dili seçimi, üslup kontrolü, e-posta ve eBay botunda injection, eBay imzaları ve anahtar alma, bölünmüş Trendyol siparişi,
+  sayfalı satış toplamları, Groq/OpenRouter istekleri).
 
 ## Ölçüm ve canlı kontrol
 
@@ -259,13 +277,15 @@ düğmesine basın.
 2. **Application Keys** sayfasında bir *Production* anahtar seti oluşturun:
    **App ID** = Client ID, **Cert ID** = Client Secret. (eBay, gerçek anahtarları açmadan önce
    "Marketplace Account Deletion" bildirim ayarını yapmanızı ister.)
-3. **User Tokens** sayfasında önce bir **RuName** oluşturun: "Get a Token from eBay via Your Application" seçeneği,
-   uygulamanız için bir yönlendirme adı (RuName) ister; kabul/ret adreslerini girip kaydedin. Sonra satıcı hesabınızla
-   giriş yapıp izin verin. Şu üç kapsam (scope) seçili olmalı: `commerce.message` (mesajlar), `sell.fulfillment`
-   (siparişler/kargo), `sell.finances` (iade). Verilen **Refresh Token**'ı arayüze yapıştırın (~18 ay geçerli). Kayıt
-   tarihi saklanır; 17 aydan eskiyse kanal durumu ve bağlantı testi yenilemenizi söyler. Süresi dolmuş veya iptal edilmiş
-   anahtar (`invalid_grant`) ham HTTP 400 yerine Türkçe bir yönlendirmeyle bildirilir.
-4. **Ayarlar → Bağlantıyı test et** düğmesiyle mesaj ve sipariş erişimini kontrol edin.
+3. **User Tokens** sayfasında bir **RuName** (yönlendirme adı) oluşturun: kabul/ret adreslerini girip kaydedin.
+4. Client ID ve Client Secret'ı arayüzde kaydedin, sonra terminalde `.venv/bin/python3 ebay_setup.py` çalıştırın. Araç eBay'in
+   izin sayfasının adresini verir; satıcı hesabınızla izin verip açılan sayfanın adresini yapıştırırsınız ve **Refresh Token**
+   kaydedilir. eBay bu anahtarı yalnızca bu izin akışıyla verir. İstenen kapsamlar: `commerce.message` (mesajlar),
+   `sell.fulfillment` (siparişler/kargo), `sell.finances` (iade). Anahtar ~18 ay geçerlidir; 17 aydan eskiyse kanal durumu ve
+   bağlantı testi yenilemenizi söyler. Süresi dolmuş veya iptal edilmiş anahtar (`invalid_grant`) Türkçe bir yönlendirmeyle bildirilir.
+5. Satıcı hesabı **İngiltere veya AB'de** kayıtlıysa eBay iade isteklerinin dijital imzalı olmasını ister. Araç bunu sorar ve
+   imza anahtarını da alır (3 yıl geçerli). Diğer satıcılar için imza gerekmez.
+6. **Ayarlar → Bağlantıyı test et** düğmesiyle mesaj ve sipariş erişimini kontrol edin.
 
 ### Marketplace Account Deletion (hesap silme bildirimi)
 
@@ -286,7 +306,8 @@ Kurulum: `.env` içine `EBAY_VERIFICATION_TOKEN` (eBay portalına yazdığınız
    klasörüne ulaşamaz: silme orada yapılmış olmaz. Bu durumda eBay portalında "opt-out" (kişisel veri saklamıyorum) seçeneği
    yalnızca gerçekten doğruysa seçilebilir; bu uygulama alıcı kullanıcı adlarını kayıtlarda tuttuğu için önerilen yol 1'dir.
 
-Not: Bildirimin `X-EBAY-SIGNATURE` imzası henüz doğrulanmıyor; uç yalnızca ayarlıyken ve izinli bir Host adıyla çalışır.
+Bildirimin `X-EBAY-SIGNATURE` imzası eBay'in açık anahtarıyla doğrulanır: imzasız veya değiştirilmiş bildirim HTTP 412 alır ve
+hiçbir şey silinmez; anahtar alınamazsa HTTP 500 döner ve eBay sonra yeniden dener. Bunun için Client ID ve Secret kayıtlı olmalıdır.
 
 Kullanılan eBay API'leri: [Message API](https://developer.ebay.com/develop/api/sell/message_api)
 (okunmamış konuşmalar, cevap gönderme, okundu işaretleme) ve
@@ -346,7 +367,7 @@ iade yapılmaz ve kuyruğa da eklenmez; sadece kayıtlarda "ne olurdu" yazılır
 2. İstekler `User-Agent: <Satıcı ID> - SelfIntegration` başlığıyla gider (Trendyol kendi entegrasyonunu yapan satıcıdan bunu ister).
 3. **Ortam:** "Gerçek hesap" `apigw.trendyol.com` adresini kullanır. "Test (Stage)" `stageapigw.trendyol.com` adresine gider ve
    ayrı test hesabı bilgileri ister; ayrıca isteği yapan bilgisayarın IP adresinin Trendyol tarafından izin listesine
-   alınması gerekir. Bu yapılmadan gelen 401/403 hatası artık bu iki şartı hatırlatır.
+   alınması gerekir. Bu yapılmadan gelen 401/403/503 hatası bu iki şartı hatırlatır.
 4. **Bağlantıyı test et** ile soruları okuyabildiğinizi kontrol edin.
 
 ## Hepsiburada kurulumu
@@ -357,6 +378,9 @@ iade yapılmaz ve kuyruğa da eklenmez; sadece kayıtlarda "ne olurdu" yazılır
 3. **Ortam:** "Gerçek hesap" canlı servisleri kullanır. "Test (SIT)" `*-sit.hepsiburada.com` adreslerine gider ve
    Hepsiburada'dan ayrıca alınan test mağazası bilgileri ister; canlı mağaza bilgileri SIT'te çalışmaz (401/403 bunu söyler).
 4. **Bağlantıyı test et** ile Satıcıya Sor sorularını ve talepleri okuyabildiğinizi kontrol edin.
+5. Takip numarası siparişin paket ucundan (`/packages/merchantid/…/packagenumber/…`) okunur. Hepsiburada geliştirici portalı
+   otomatik okumaya kapalı olduğu için talep durumu ve paket uçları ikinci el kaynaktan (bir SDK'nın aldığı OpenAPI kopyası)
+   doğrulandı; ilk gerçek bağlantıda önce bunları kontrol edin.
 
 ## Amazon kurulumu
 
@@ -381,15 +405,13 @@ Ayarlar → Yapay zeka; Gelen Kutusu taslakları her zaman yerel modelle yazıl�
 | Sağlayıcı | Ücret | Anahtar nereden alınır | Varsayılan model |
 |---|---|---|---|
 | Google Gemini | Ücretsiz kota | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | `gemini-3.8-flash` |
-| Groq | Ücretsiz kota | [console.groq.com/keys](https://console.groq.com/keys) | `llama-3.3-70b-versatile` |
-| OpenRouter | `:free` modeller ücretsiz | [openrouter.ai/keys](https://openrouter.ai/keys) | `meta-llama/llama-3.3-70b-instruct:free` |
+| Groq | Ücretsiz kota | [console.groq.com/keys](https://console.groq.com/keys) | `openai/gpt-oss-120b` |
+| OpenRouter | `:free` modeller ücretsiz | [openrouter.ai/keys](https://openrouter.ai/keys) | `google/gemma-4-31b-it:free` |
 | **Ollama (varsayılan)** | Tamamen ücretsiz, yerel: mesajlar bilgisayardan çıkmaz | Anahtar gerekmez, [ollama.com](https://ollama.com/download) | `qwen3.5:4b` |
-| Claude (Anthropic) | Ücretli, en iyi kalite | [console.anthropic.com](https://console.anthropic.com/) | `claude-sonnet-5` |
+| Claude (Anthropic) | Ücretli, en iyi kalite | [console.anthropic.com](https://console.anthropic.com/) | `claude-sonnet-5-6` |
 
-**Gemini ücretsiz katmanı (Eylül 2026 itibarıyla):** Ücretsiz modeller
-`gemini-3.8-flash` (en güçlü Flash modeli), `gemini-3.7-flash`, `gemini-3.6-flash`,
-`gemini-3.5-flash`, `gemini-3.5-flash-lite` ve `gemini-2.5-pro`. En üst model olan
-Gemini 3.1 Pro ücretsiz katmanda **yok**. Bir modelin ücretsiz kotası dolarsa (HTTP 429)
+**Gemini ücretsiz katmanı (Aralık 2026 itibarıyla):** sırayla `gemini-3.8-flash`, `gemini-3.6-flash` ve
+`gemini-3.5-flash-lite` denenir. Bir modelin ücretsiz kotası dolarsa (HTTP 429)
 bot bu sırayla otomatik olarak bir sonraki ücretsiz modele geçer; kullanılan model
 kayıtlarda görünür. Güncel kotalarınızı
 [AI Studio](https://aistudio.google.com/rate-limit) üzerinden görebilirsiniz.
@@ -407,6 +429,8 @@ düğmesiyle örnek bir e-postaya verilen cevabı görebilirsiniz.
 - **Kutular**: soldaki listeden kanal seçilir; Gelen Kutusu, Kayıtlar ve Ayarlar yalnızca o kanalı gösterir.
 - **Ayarlar**: kanalın API bilgileri, hazır mesajlar, ek talimat, otomatik cevap, deneme (dry-run) modu; altta
   **Bağlantıyı test et** ve **Örnek akışı çalıştır**.
+- **Cevap dili** (her kanal): cevap kartında "Gönderenin dili", Türkçe veya İngilizce seçilir; varsayılanı Ayarlar'daki
+  "Üslup, dil ve imza" kartındadır. Dil tespiti Türkçe ve İngilizceyi tanır; başka dilde kanalın dili kullanılır.
 - **Kayıtlar**: seçili kanalda işlenen her mesaj, verilen karar (gönderildi / atlandı / hata / deneme / örnek) ve varsa
   cevap metni.
 - **İadeler** (yalnızca eBay): onay bekleyen iadeler ve geçmiş.
@@ -421,7 +445,7 @@ düğmesiyle örnek bir e-postaya verilen cevabı görebilirsiniz.
 
 ## Güvenlik ve öneriler
 
-- Ayarlar `mail-bot/data/settings.json` içinde, sadece bu bilgisayarda, düz metin olarak
+- Ayarlar `data/settings.json` içinde, sadece bu bilgisayarda, düz metin olarak
   saklanır (uygulama şifreleri ve API anahtarları dahil; Webmail şifresi hiç yazılmaz). Bu klasörü paylaşmayın / git'e
   eklemeyin (`.gitignore` zaten hariç tutuyor).
 - İlk kurulumda **Deneme modu**'nu açık bırakıp bir süre çalıştırmanız, botun neye nasıl

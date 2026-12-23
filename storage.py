@@ -70,6 +70,8 @@ DEFAULT_SETTINGS = {
     "ebay_client_secret": "",
     "ebay_refresh_token": "",
     "ebay_refresh_token_saved_at": "",  # set when a new refresh token is saved; eBay's lasts about 18 months
+    "ebay_signing_jwe": "",  # with the private key: signs refunds, required from UK/EU sellers (ebay_setup.py)
+    "ebay_signing_private_key": "",
     "ebay_instructions": "",
     "templates": [
         {
@@ -115,6 +117,7 @@ DEFAULT_SETTINGS = {
     "amazon_order_template": DEFAULT_ORDER_TEMPLATE,
     "amazon_auto_reply": False,
     "marketplace_tone": "warm",  # default tone of marketplace drafts (a key from tones.json)
+    "marketplace_language": "auto",  # auto = the customer's language, or "tr" / "en"
     "shop_signature": "",  # sign-off name for marketplace tone rewrites; empty = no name under the closing
     "webmail_email": "",
     "webmail_username": "",  # IMAP/SMTP login when the server wants something other than the e-mail address
@@ -141,7 +144,7 @@ PROVIDER_PRESETS = {
 
 SECRET_FIELDS = (
     "app_password", "anthropic_api_key", "gemini_api_key", "groq_api_key", "openrouter_api_key",
-    "ebay_client_secret", "ebay_refresh_token", "trendyol_api_secret", "hepsiburada_password",
+    "ebay_client_secret", "ebay_refresh_token", "ebay_signing_private_key", "trendyol_api_secret", "hepsiburada_password",
     "amazon_lwa_client_secret", "amazon_refresh_token", "amazon_mail_password",
 )
 

@@ -169,7 +169,10 @@ def _trendyol(storage, steps):
                                       "packageTotalPrice": 1250.0, "packageGrossAmount": 1400.0, "currencyCode": "TRY",
                                       "status": "Delivered",
                                       "cargoTrackingNumber": "7330001", "cargoProviderName": "Aras Kargo",
-                                      "originShipmentDate": int(_days_ago(4).timestamp() * 1000),
+                                      "originShipmentDate": int(_days_ago(6).timestamp() * 1000),  # package created
+                                      "packageHistories": [
+                                          {"status": "Created", "createdDate": int(_days_ago(6).timestamp() * 1000)},
+                                          {"status": "Shipped", "createdDate": int(_days_ago(4).timestamp() * 1000)}],
                                       "lines": [{"productName": "Cam Saklama Kabı"}]}]}
         if path == "/integration/qna/sellers/1234/questions/7001/answers" and request.method == "POST":
             received["text"] = json.loads(request.content)["text"]
@@ -180,6 +183,7 @@ def _trendyol(storage, steps):
     messages, message, context, text = _walk(adapter)
     claim = adapter.fetch_context("c-c9f1").data
     _require((claim.get("order") or {}).get("total") == 1250.0, "Sipariş tutarı packageTotalPrice alanından okunmalı")
+    _require((claim.get("order") or {}).get("days_since_shipped") == 4, "Kargo tarihi packageHistories içindeki Shipped kaydı olmalı")
     windows = sorted(received.get("windows") or [])
     _require(len(windows) >= 2 and windows[0][0] <= _days_ago(29).timestamp() * 1000,
              "Son 30 gün 2 haftalık pencerelerle çekilmeli")
@@ -203,14 +207,19 @@ def _hepsiburada(storage, steps):
                                    "createdAt": _days_ago(0).isoformat(),
                                    "expireDate": (_days_ago(0) + timedelta(hours=20)).isoformat()}],
                          "currentPage": 1, "totalPageCount": 1, "totalItemCount": 1}
-        if host == "oms-external.hepsiburada.com" and path == "/claims/merchantId/m-1":
+        if host == "oms-external.hepsiburada.com" and path == "/claims/merchantId/m-1/status/AwaitingAction":
+            _require(request.url.params.get("limit") and request.url.params.get("endDate"), "limit ve endDate zorunlu")
             return 200, [{"number": "CLM-7781", "claimType": "Iade", "claimDate": _days_ago(1).isoformat(),
                           "orderNumber": "2041", "customerName": "Elif Arslan", "explanation": "Ürün çalışmıyor"}]
         if host == "oms-external.hepsiburada.com" and path == "/orders/merchantid/m-1/ordernumber/2041":
-            # OrderRepresentation: item name is 'name', totalPrice is Money; no tracking number or ship date on lines.
-            return 200, {"customer": {"customerId": "guid-1", "name": "Elif Arslan"}, "items": [{
-                "name": "Bluetooth Kulaklık", "totalPrice": {"amount": 749.0, "currency": "TRY"}, "status": "Shipped",
-                "cargoCompany": "HepsiJET", "packageNumber": "P-9921"}]}
+            # OrderRepresentation: item name is 'name', totalPrice is Money; the tracking number is on the package.
+            return 200, {"customer": {"customerId": "guid-1", "name": "Elif Arslan"}, "items": [
+                {"name": "Bluetooth Kulaklık", "totalPrice": {"amount": 749.0, "currency": "TRY"}, "status": "Shipped",
+                 "cargoCompany": "HepsiJET", "packageNumber": "P-9921"},
+                {"name": "Taşıma Kılıfı", "totalPrice": {"amount": 101.0, "currency": "TRY"}, "status": "Shipped",
+                 "cargoCompany": "HepsiJET", "packageNumber": "P-9921"}]}
+        if host == "oms-external.hepsiburada.com" and path == "/packages/merchantid/m-1/packagenumber/P-9921":
+            return 200, [{"packageNumber": "P-9921", "trackingInfoCode": "HJ7788", "cargoCompany": "HepsiJET", "status": "Shipped"}]
         if path == "/api/v1.0/issues/551/answer" and request.method == "POST":
             _require(request.headers.get("content-type", "").startswith("multipart/form-data"), "Cevap multipart gönderilmeli")
             body = request.content.decode()
@@ -225,8 +234,9 @@ def _hepsiburada(storage, steps):
     _require(claim and claim.id == "c-CLM-7781" and claim.subject == "Talep: Iade" and claim.received_at,
              "Talep alanları number/claimType/claimDate adlarıyla okunmalı")
     order = adapter.fetch_context(claim.id).data.get("order") or {}
-    _require(order.get("items") == ["Bluetooth Kulaklık"] and order.get("total") == 749.0,
-             "Sipariş ürün adı 'name', tutar Money alanından okunmalı")
+    _require(order.get("items") == ["Bluetooth Kulaklık", "Taşıma Kılıfı"] and order.get("total") == 850.0,
+             "Sipariş ürün adı 'name' alanından, tutar satırların toplamından okunmalı")
+    _require(order.get("tracking_number") == "HJ7788", "Takip numarası paket ucundan okunmalı")
     return messages, message, context, text, received.get("text")
 
 
@@ -245,6 +255,8 @@ def _amazon(storage, steps):
             return 200, {"access_token": "ornek-erisim", "expires_in": 3600}
         _require(split.netloc == "sellingpartnerapi-eu.amazon.com", "SP-API bölgesi yanlış")
         _require(request.headers.get("x-amz-access-token") == "ornek-erisim", "x-amz-access-token eksik")
+        _require(request.headers.get("x-amz-date") and "MailBot" in request.headers.get("user-agent", ""),
+                 "x-amz-date veya User-Agent eksik")
         if split.path == f"/orders/2026-01-01/orders/{order_id}":
             _require("PACKAGES" in request.url.params.get("includedData", ""), "includedData eksik")
             return 200, {"order": {

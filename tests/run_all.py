@@ -7,13 +7,14 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, "..")
 OUT_FILE = os.path.join(ROOT, "data", "test_report.json")
 SUITES = ("test_channels.py", "test_ebay_flow.py", "test_fixes.py", "test_tones.py", "test_lexicon.py", "test_metrics.py",
-          "test_rag.py", "test_rag_app.py", "test_rag_fixes.py")
+          "test_rag.py", "test_rag_app.py", "test_rag_fixes.py", "test_ready.py")
 TIMEOUT = 600
 
 
@@ -35,7 +36,8 @@ def run_suite(name):
 
 
 def main():
-    suites = [run_suite(name) for name in SUITES]
+    with ThreadPoolExecutor(4) as pool:  # each suite has its own process and temporary folder
+        suites = list(pool.map(run_suite, SUITES))
     report = {"generated_at": datetime.now().isoformat(timespec="seconds"), "suites": suites,
               "total_groups": sum(s["groups"] for s in suites), "all_passed": all(s["passed"] for s in suites)}
     os.makedirs(os.path.dirname(OUT_FILE), exist_ok=True)

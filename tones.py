@@ -16,7 +16,7 @@ from collections.abc import Mapping
 
 import lexicon
 from llm import local_draft, parse_json
-from rules import INVENTED_DECISION, detect_injection, normalise
+from rules import INVENTED_DECISION, PLACEHOLDER, detect_injection, normalise
 
 TONES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tones.json")
 MAX_REWRITE_CHARS = 6000
@@ -426,11 +426,13 @@ def fact_re():
 CURRENCY = {"£": "GBP", "$": "USD", "€": "EUR", "₺": "TRY", "TL": "TRY", "TRY": "TRY", "GBP": "GBP", "USD": "USD",
             "EUR": "EUR"}
 URL_TAIL = ".,;:!?)]}>'\""
+UNIT_JOINED = re.compile(r"(\d+)(?:ml|cl|lt|cm|mm|m|km|gr|g|kg|mg|gb|tb|mb|mah|w|v)$", re.I)
 
 
 def _number_key(core):
     """Only a trailing 1-2 digit group is a decimal part ("389,90" == "389.90"); a grouping separator is kept, so
     "1,250" (one thousand two hundred fifty) and "1.250" stay different, as do "1.250 TL" and "1,250 TL"."""
+    core = re.sub(r"(?<!\d)(\d{1,2}):(\d{2})(?!\d)", r"\1.\2", core)  # "14:00-16:00" == "14.00-16.00"
     m = re.match(r"^(.*\d)[.,](\d{1,2})$", core)
     return f"{m.group(1)}.{m.group(2)}" if m else core
 
@@ -459,7 +461,8 @@ def _fact_spans(text):
         elif m.group("word"):
             key = f"num:{lexicon.value('numbers', shown)}|"
         elif m.group("id"):
-            key = "id:" + shown.upper()
+            unit = UNIT_JOINED.match(shown)  # "90ml" == "90 ml"
+            key = f"num:{unit.group(1)}|" if unit else "id:" + shown.upper()
         else:
             core = _number_key(re.search(r"\d+(?:[.,/:-]\d+)*", shown).group(0))
             currency = (m.group("pre") or "").strip() or (m.group("suf") or "").strip()
@@ -490,9 +493,13 @@ ORDERED = ("num:", "date:", "day:", "rel:")  # facts whose meaning depends on wh
 POSITIVE = ("yes", "done")
 
 
+# "Please accept my apologies" / "Özürlerimizi kabul edin" ask for pardon; they approve nothing.
+APOLOGY = re.compile(r"\baccept\s+(?:my|our)\s+(?:\w+\s+)?apolog(?:y|ies)|\bözür\w*\s+(?:lütfen\s+)?kabul\s+ed\w+", re.I)
+
+
 def claims(text):
     """lexicon.sentence_claims over both languages' base words, so a mixed or name-only draft is read the same way."""
-    return lexicon.sentence_claims(text, "")
+    return lexicon.sentence_claims(APOLOGY.sub("", text or ""), "")
 
 
 def promises(text):
@@ -500,6 +507,12 @@ def promises(text):
     and their forms. stance: 'yes' (promised), 'done' (said to be done), 'no' (refused) or 'open' (asked about or
     under review)."""
     return {(name, stance) for name, stance in claims(text) if lexicon.concept_kind(name) == "promise"}
+
+
+def binding_promises(text):
+    """Labels of the refund / replacement / discount promises or refusals in a reply ('looking into it' is neither):
+    only the seller may decide these, so an automatic reply that holds one waits for them."""
+    return sorted({lexicon.label(name) for name, stance in promises(text) if stance != "open"})
 
 
 def decisions(text):
@@ -598,6 +611,9 @@ def guard_problems(original, candidate, language="", allowed=""):
     changed += [n for n in labels({name for name, _ in old_v - new_v}) if n not in changed]
     if changed:
         problems.append("karar değişti: " + ", ".join(changed))
+    gaps = [p for p in PLACEHOLDER.findall(candidate) if p not in (original or "")]
+    if gaps:
+        problems.append("doldurulmamış yer: " + ", ".join(gaps))
     commands = [c for c in detect_injection(candidate) if c not in detect_injection(original)]
     if commands:
         problems.append("komut benzeri ifade: " + ", ".join(commands))

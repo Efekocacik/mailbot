@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import ipaddress
 import json
 import re
@@ -8,14 +9,19 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timedelta, timezone
+
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
 import lexicon
 import metrics
 import rag
 import tones
 from llm import complete, look_at_image, parse_json
-from rules import detect_injection
+from rules import PLACEHOLDER, detect_injection
 
 # Orders, shipping_fulfillment and issue_refund are served on api.(sandbox.)ebay.com; apiz only serves payment_dispute.
 HOSTS = {
@@ -32,9 +38,11 @@ MAX_MESSAGE_CHARS = 2000
 CURRENCY_SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$", "TRY": "₺"}
 
 _token_cache = {}
+_public_keys = {}  # kid -> (key, fetched at): eBay asks to keep them for an hour
+APP_SCOPE = "https://api.ebay.com/oauth/api_scope"
 REFRESH_TOKEN_EXPIRED = (
-    "eBay Refresh Token süresi dolmuş veya iptal edilmiş (invalid_grant). developer.ebay.com → Application Keys → "
-    "User Tokens → 'Get a Token from eBay via Your Application' ile yeniden alın ve Ayarlar'a kaydedin. "
+    "eBay Refresh Token süresi dolmuş veya iptal edilmiş (invalid_grant). Terminalde "
+    "'.venv/bin/python3 ebay_setup.py' ile yeniden alın. "
     "Sandbox ile Production anahtarlarının karışmadığını da kontrol edin."
 )
 REFRESH_TOKEN_WARN_DAYS = 17 * 30  # eBay's user refresh token lasts about 18 months
@@ -52,7 +60,7 @@ def refresh_token_warning(settings, now=None):
     if age < REFRESH_TOKEN_WARN_DAYS:
         return ""
     return (f"eBay Refresh Token {age} gün önce kaydedildi; yaklaşık 18 ayda bir yenilenmesi gerekir. "
-            "Süresi dolmadan developer.ebay.com → User Tokens üzerinden yenisini alın.")
+            "Süresi dolmadan '.venv/bin/python3 ebay_setup.py' ile yenisini alın.")
 
 
 class EbayError(RuntimeError):
@@ -77,6 +85,8 @@ class EbayClient:
         self.client_id = settings.get("ebay_client_id", "").strip()
         self.client_secret = settings.get("ebay_client_secret", "").strip()
         self.refresh_token = settings.get("ebay_refresh_token", "").strip()
+        self.signing_jwe = (settings.get("ebay_signing_jwe") or "").strip()
+        self.signing_key = (settings.get("ebay_signing_private_key") or "").strip()
 
     # ---- transport ------------------------------------------------------
     def _send(self, req, context):
@@ -90,24 +100,24 @@ class EbayClient:
         except urllib.error.URLError as e:
             raise EbayError(f"{context}: bağlantı kurulamadı ({e.reason})") from None
 
-    def _access_token(self):
-        key = (self.hosts["api"], self.client_id, self.refresh_token)
+    def request_token(self, grant):
+        """eBay's OAuth token endpoint; `grant` is the form for a refresh, an authorization code or the app itself."""
+        basic = base64.b64encode(f"{self.client_id}:{self.client_secret}".encode()).decode()
+        return self._send(urllib.request.Request(
+            self.hosts["api"] + "/identity/v1/oauth2/token",
+            data=urllib.parse.urlencode(grant).encode(),
+            headers={"Authorization": "Basic " + basic, "Content-Type": "application/x-www-form-urlencoded"},
+        ), "eBay girişi başarısız")
+
+    def _access_token(self, app=False):
+        """The seller's token; app=True gives the application's own, for eBay's public keys and signing keys."""
+        key = (self.hosts["api"], self.client_id, "" if app else self.refresh_token)
         cached = _token_cache.get(key)
         if cached and cached[1] > time.time() + 60:
             return cached[0]
-        basic = base64.b64encode(f"{self.client_id}:{self.client_secret}".encode()).decode()
-        body = urllib.parse.urlencode({
-            "grant_type": "refresh_token",
-            "refresh_token": self.refresh_token,
-            "scope": " ".join(SCOPES),
-        }).encode()
-        req = urllib.request.Request(
-            self.hosts["api"] + "/identity/v1/oauth2/token",
-            data=body,
-            headers={"Authorization": "Basic " + basic, "Content-Type": "application/x-www-form-urlencoded"},
-        )
         try:
-            data = self._send(req, "eBay girişi başarısız")
+            data = self.request_token({"grant_type": "client_credentials", "scope": APP_SCOPE} if app else {
+                "grant_type": "refresh_token", "refresh_token": self.refresh_token, "scope": " ".join(SCOPES)})
         except EbayError as e:
             if "invalid_grant" in str(e):  # expired, revoked, or issued for another environment
                 raise EbayError(REFRESH_TOKEN_EXPIRED) from None
@@ -118,15 +128,34 @@ class EbayClient:
         _token_cache[key] = (token, time.time() + int(data.get("expires_in", 7200)))
         return token
 
-    def _call(self, method, host, path, params=None, body=None):
+    def _signature(self, method, url, data):
+        """eBay's digital signature headers (RFC 9421, Ed25519); empty when the seller has no signing key."""
+        if not (self.signing_key and self.signing_jwe):
+            return {}
+        parts = urllib.parse.urlsplit(url)
+        digest = f"sha-256=:{base64.b64encode(hashlib.sha256(data).digest()).decode()}:"
+        params = ('("content-digest" "x-ebay-signature-key" "@method" "@path" "@authority")'
+                  f";created={int(time.time())}")
+        base = "\n".join((f'"content-digest": {digest}', f'"x-ebay-signature-key": {self.signing_jwe}',
+                          f'"@method": {method}', f'"@path": {parts.path}', f'"@authority": {parts.netloc}',
+                          f'"@signature-params": {params}'))
+        try:
+            signed = serialization.load_der_private_key(_pem_bytes(self.signing_key), None).sign(base.encode())
+        except (ValueError, TypeError) as e:
+            raise EbayError(f"eBay imza anahtarı okunamadı ({type(e).__name__}); ebay_setup.py ile yenileyin") from None
+        return {"x-ebay-signature-key": self.signing_jwe, "Content-Digest": digest, "Signature-Input": f"sig1={params}",
+                "Signature": f"sig1=:{base64.b64encode(signed).decode()}:"}
+
+    def _call(self, method, host, path, params=None, body=None, sign=False, app=False):
         url = self.hosts[host] + path
         if params:
             url += "?" + urllib.parse.urlencode(params)
         data = json.dumps(body).encode("utf-8") if body is not None else None
         req = urllib.request.Request(url, data=data, method=method, headers={
-            "Authorization": "Bearer " + self._access_token(),
+            "Authorization": "Bearer " + self._access_token(app),
             "Content-Type": "application/json",
             "Accept": "application/json",
+            **(self._signature(method, url, data) if sign else {}),
         })
         return self._send(req, f"eBay API hatası ({method} {path})")
 
@@ -190,18 +219,54 @@ class EbayClient:
         )
         return data.get("fulfillments") or []
 
+    def public_key(self, kid):
+        """The key eBay signs its notifications with."""
+        cached = _public_keys.get(kid)
+        if cached and cached[1] > time.time() - 3600:
+            return cached[0]
+        key = self._call("GET", "api", f"/commerce/notification/v1/public_key/{kid}", app=True).get("key") or ""
+        _public_keys[kid] = (key, time.time())
+        return key
+
     def issue_refund(self, order_id, amount, currency, reason, comment):
-        return self._call(
+        result = self._call(
             "POST", "fulfillment", f"/sell/fulfillment/v1/order/{urllib.parse.quote(order_id)}/issue_refund",
             body={
                 "reasonForRefund": reason,
                 "comment": comment[:1000],
                 "orderLevelRefundAmount": {"value": f"{float(amount):.2f}", "currency": currency},
             },
+            sign=True,
         )
+        if result.get("refundStatus") == "FAILED":  # HTTP 200, but no money moved; the usual answer is PENDING
+            raise EbayError("eBay iadeyi reddetti (refundStatus: FAILED)")
+        return result
 
 
 # ---- helpers ------------------------------------------------------------
+def _pem_bytes(text):
+    """DER bytes of a PEM or bare base64 key; eBay sends its keys on one line, which PEM parsers refuse."""
+    return base64.b64decode(re.sub(r"-----(BEGIN|END) [A-Z ]+-----|\s", "", text))
+
+
+def valid_notification(raw, header, client):
+    """True when eBay signed these bytes (X-EBAY-SIGNATURE). Raises EbayError when its key cannot be fetched."""
+    try:
+        signature = json.loads(base64.b64decode(header or ""))
+        kid, value = str(uuid.UUID(signature["kid"])), base64.b64decode(signature["signature"])
+        compact = json.dumps(json.loads(raw), separators=(",", ":"), ensure_ascii=False).encode()
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+    pem = client.public_key(kid)
+    for body in (raw, compact):  # eBay's own SDKs verify the re-serialised JSON
+        try:
+            serialization.load_der_public_key(_pem_bytes(pem)).verify(value, body, ec.ECDSA(hashes.SHA1()))
+            return True
+        except (InvalidSignature, ValueError, UnsupportedAlgorithm):
+            continue
+    return False
+
+
 def _parse_iso(value):
     if not value:
         return None
@@ -667,6 +732,17 @@ class EbayProcessor:
                    "subject": conv.get("conversationTitle") or "eBay mesajı", "body": _clean_text(latest.get("messageBody")),
                    "received_at": latest.get("createdDate") or ""}
         rag.remember(self.settings, "ebay", message, "in", context={"order": order})
+        injection = detect_injection(message["body"])
+        if injection:  # as on every other channel: the text never reaches a model and the seller answers it
+            metrics.record("decision", channel="ebay", reply=False, model="", ms=0, parse_failed=False, injection=True)
+            self._log(buyer, conv, latest, status="skipped",
+                      reason=f"Satıcı onayı bekliyor: prompt injection ({', '.join(injection)}), mesaj modele verilmedi")
+            self.storage.add_seen_id(seen_key)
+            return
+        if not message["body"] and not latest.get("messageMedia"):
+            self._log(buyer, conv, latest, status="skipped", reason="Boş mesaj: cevap yazılmadı")
+            self.storage.add_seen_id(seen_key)
+            return
         # Shop documents and this buyer's own history go only to a local model, never to a cloud provider.
         ctx = None
         if self.settings.get("llm_provider") == "ollama" and (
@@ -681,14 +757,9 @@ class EbayProcessor:
             raise RuntimeError("Yapay zeka cevabı ayrıştırılamadı")
         if decision.get("reason"):
             notes.insert(0, str(decision["reason"]))
-        injection = detect_injection(latest.get("messageBody"))
         if not decision.get("should_reply"):  # "no reply needed" is a decision, not a written draft (as in bot.py)
             metrics.record("decision", channel="ebay", reply=False, model=model, ms=int(ms), parse_failed=False,
-                           injection=bool(injection))
-        if injection:
-            # Code decides: a manipulation attempt can never lead to a refund, whatever the model said.
-            decision["refund"] = {"recommend": False}
-            notes.append(f"Prompt injection engellendi ({', '.join(injection)}); iade önerisi yok sayıldı")
+                           injection=False)
 
         if not decision.get("should_reply"):
             self._log(buyer, conv, latest, status="skipped", model=model, reason=" · ".join(notes))
@@ -708,13 +779,20 @@ class EbayProcessor:
             )
         if not reply:  # an empty reply is no written draft (as in bot.py)
             metrics.record("decision", channel="ebay", reply=False, model=model, ms=int(ms), parse_failed=False,
-                           injection=bool(injection))
+                           injection=False)
             self._log(buyer, conv, latest, status="error", model=model,
                       reason=" · ".join(notes + ["Gönderilecek cevap metni oluşmadı"]))
             self.storage.add_seen_id(seen_key)
             return
         # The draft is recorded from the text that goes out: a saved template or the refund message is no model reply.
         saved = refund_state == "refunded" or reply != str(decision.get("reply") or "").strip()
+        undecided = [] if saved else tones.binding_promises(reply)
+        if undecided or (not saved and PLACEHOLDER.search(reply)):
+            why = f"taslakta {', '.join(undecided)} kararı var" if undecided else "taslakta doldurulmamış yer var"
+            self._log(buyer, conv, latest, status="skipped", model=model, reply_text=reply,
+                      reason=" · ".join(notes + [f"Satıcı onayı bekliyor: {why}, gönderilmedi"]))
+            self.storage.add_seen_id(seen_key)
+            return
         draft = {"source": "template" if saved else "llm", "text": reply, "model": "" if saved else model}
         allowed = [message["subject"], message["body"], order, buyer, self.settings.get("ebay_instructions") or "",
                    self.settings.get("shop_signature") or ""]

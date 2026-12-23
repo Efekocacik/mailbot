@@ -75,6 +75,10 @@ _THANKS = r"(tesekkur\w*|sagol\w*|eyvallah|thanks?(\s+you)?(\s+so\s+much)?|cheer
 _THANKS_ONLY = re.compile(rf"^(hi|hello|merhaba|selam)?[\s,.!]*({_THANKS}[\s,.!:)]*)+$")
 
 
+# '[Your Name]', '[tarih]', '{buyer_name}': a gap the model left open; such a text is never sent automatically.
+PLACEHOLDER = re.compile(r"\[(?!\s*[KG]?\s*\d+\s*\])[^\[\]\n]{2,40}\]|\{\w+\}")
+
+
 def detect_injection(text):
     """Names of the manipulation patterns found in a message (empty when clean)."""
     clean = normalise(text)

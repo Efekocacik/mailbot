@@ -7,7 +7,7 @@ import urllib.request
 PROVIDERS = {
     "anthropic": {
         "label": "Claude (Anthropic)",
-        "default_model": "claude-sonnet-5",
+        "default_model": "claude-sonnet-5-6",
         "key_field": "anthropic_api_key",
         "free": False,
     },
@@ -19,23 +19,20 @@ PROVIDERS = {
         # Free-tier text models, strongest first; used as fallbacks when a model's quota runs out.
         "models": [
             "gemini-3.8-flash",
-            "gemini-3.7-flash",
             "gemini-3.6-flash",
-            "gemini-3.5-flash",
             "gemini-3.5-flash-lite",
-            "gemini-2.5-pro",
         ],
     },
     "groq": {
         "label": "Groq",
-        "default_model": "llama-3.3-70b-versatile",
+        "default_model": "openai/gpt-oss-120b",
         "key_field": "groq_api_key",
         "free": True,
         "base_url": "https://api.groq.com/openai/v1",
     },
     "openrouter": {
         "label": "OpenRouter",
-        "default_model": "meta-llama/llama-3.3-70b-instruct:free",
+        "default_model": "google/gemma-4-31b-it:free",
         "key_field": "openrouter_api_key",
         "free": True,
         "base_url": "https://openrouter.ai/api/v1",
@@ -51,6 +48,7 @@ PROVIDERS = {
 
 # Quota exhausted, model unknown/retired, or temporarily overloaded: worth trying the next model.
 FALLBACK_STATUSES = {404, 429, 500, 503}
+MAX_TOKENS = 4096  # models that think first spend part of this before the answer
 
 
 class LLMHTTPError(RuntimeError):
@@ -99,7 +97,8 @@ def _build_prompts(settings, sender, subject, body):
 
 def _post_json(url, payload, headers, timeout=90):
     data = json.dumps(payload).encode("utf-8")
-    req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json", **headers})
+    req = urllib.request.Request(url, data=data, headers={
+        "Content-Type": "application/json", "User-Agent": "mailbot/1.0", **headers})  # Groq answers 403 to urllib's own name
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
@@ -201,10 +200,12 @@ def local_draft(settings, system_prompt, user_message, dummy_text):
         except RuntimeError as e:
             errors.append((model, str(e)))  # kept for the note: "not installed" is said, not hidden
             continue
-        if text.strip():
+        # JSON that cannot be read must not reach a draft: callers use the raw text when there is no "reply".
+        broken = text.lstrip().startswith("{") and parse_json(text) is None
+        if text.strip() and not broken:
             _local.errors = []
             return text, model, False
-        errors.append((model, "boş cevap"))
+        errors.append((model, "bozuk JSON cevabı" if broken else "boş cevap"))
     return dummy_text, "offline-dummy", True
 
 
@@ -214,7 +215,7 @@ def _call_anthropic(settings, model, system_prompt, user_message):
     client = Anthropic(api_key=settings["anthropic_api_key"])
     resp = client.messages.create(
         model=model,
-        max_tokens=1200,
+        max_tokens=MAX_TOKENS,
         system=system_prompt,
         messages=[{"role": "user", "content": user_message}],
     )
@@ -257,7 +258,7 @@ def _call_openai_compatible(base_url, api_key, model, system_prompt, user_messag
         headers["Authorization"] = f"Bearer {api_key}"
     payload = {
         "model": model,
-        "max_tokens": 1200,
+        "max_completion_tokens" if "groq.com" in base_url else "max_tokens": MAX_TOKENS,
         "messages": [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": user_message},
@@ -285,6 +286,10 @@ def _first_object(text):
     return None
 
 
+BARE_KEY = re.compile(r"([{,]\s*)(should_reply|reply|reason|template|refund|recommend|explanation|needs_approval|"
+                      r"subject|text|summary|action)\s*:(?=\s*(?:[\x22{\[]|true|false|null))")
+
+
 def parse_json(text):
     """Pull the first JSON object out of a model response; None if there isn't a valid one."""
     text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
@@ -296,6 +301,8 @@ def parse_json(text):
         data = _first_object(text.rsplit("</think>", 1)[1])
     if data is None:
         data = _first_object(text)
+    if data is None:  # seen with qwen3.5:4b, whose engine has no JSON mode: {reply: "..."}
+        data = _first_object(BARE_KEY.sub(r'\1"\2":', text))
     if data is None:
         return None
     # Small models sometimes put the whole JSON answer inside the "reply" string
