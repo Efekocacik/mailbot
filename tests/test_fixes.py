@@ -593,8 +593,21 @@ def login_name_checks():
 
     LOGINS.update(imap=[], refuse=True)
     status = ck.connect("ad.soyad@cankaya.edu.tr", "Sahte-Sifre-9", "")
-    assert LOGINS["imap"] == ["ad.soyad@cankaya.edu.tr"], "one attempt only, with the e-mail address"
-    assert status["mode"] == "mock" and "@cankaya.edu.tr olmadan" in status["detail"] and "Sahte-Sifre" not in str(status)
+    ck.fetch_unread_messages()
+    assert LOGINS["imap"] == ["ad.soyad"], "a refresh must not repeat a rejected login"
+    assert status["mode"] == "mock" and "tam e-posta" in status["detail"] and "Sahte-Sifre" not in str(status)
+    LOGINS.update(imap=[], smtp=[], refuse=False)
+    status = ck.connect("c1234567@stundent.cankaya.edu.tr", "pw", "")
+    ck.fetch_unread_messages()
+    assert status["mode"] == "mock" and "@student.cankaya.edu.tr" in status["detail"]
+    assert not LOGINS["imap"] and ck.box is None
+    assert app_mod.storage.get_settings()["webmail_email"] == "ad.soyad@cankaya.edu.tr"
+    student = "c1234567@student.cankaya.edu.tr"
+    status = ck.connect(student, "pw", "")
+    assert status["mode"] == "live" and ck.box.host == "student.cankaya.edu.tr"
+    ck.send_new("hoca@cankaya.edu.tr", "Ders", "Metin", dry_run=False)
+    assert LOGINS["imap"] == LOGINS["smtp"] == ["c1234567"] and LoginSmtp.sent[-1]["From"] == student
+    assert ck._mailbox(student, "pw", student).login == student
     LOGINS.update(imap=[], refuse=False)
 
     real = app_mod.adapters["cankaya"]

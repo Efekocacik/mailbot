@@ -88,17 +88,18 @@ Gelen Kutusu'ndaki taslaklar, seçili bulut sağlayıcısından bağımsız olar
 
 ## Çankaya Webmail
 
-Bağlantı **Ayarlar** sekmesindedir. E-posta ve şifreyi orada ya da `.env` dosyasına (`.env.example`) yazın. Arayüzde girilen şifre yalnızca
-çalışan oturumun belleğinde durur, diske yazılmaz. Sunucu `mail.cankaya.edu.tr` (`webmail.cankaya.edu.tr` yalnızca web arayüzüdür, IMAP vermez), IMAP 993, SMTP 587.
-Reddedilen girişte diğer sunucu ya da başka bir kullanıcı adı biçimi denenmez, hesap kilitlenmesin diye.
+[Webmail ayarlarını açın](http://127.0.0.1:5050/#cankaya). Tam e-posta adresinizi ve şifrenizi girip **Sunucuya Bağlan** düğmesine basın.
+Kullanıcı adı ve sunucu alanları boşken uygulama [üniversitenin ayarlarını](https://sss.cankaya.edu.tr/2017/02/07/iphone-ipad-cihazlar-icin-universitemiz-e-posta-ayarlari/) kullanır.
 
-Giriş iki biçimde yapılabilir:
+| Hesap | Gelen ve giden sunucu | Giriş adı |
+|---|---|---|
+| `ad.soyad@cankaya.edu.tr` | `mail.cankaya.edu.tr` | `ad.soyad` |
+| `c1234567@student.cankaya.edu.tr` | `student.cankaya.edu.tr` | `c1234567` |
 
-- **Tam e-posta adresiyle** (varsayılan): "Kullanıcı adı" alanı boş kalır, IMAP/SMTP girişi `ad.soyad@cankaya.edu.tr` ile yapılır.
-- **Yalnızca kullanıcı adıyla:** sunucu `@cankaya.edu.tr` olmadan bekliyorsa "Kullanıcı adı" alanına `ad.soyad` yazın
-  (ya da `.env` içinde `CANKAYA_USERNAME=ad.soyad`). Gönderen (From) adresi yine e-posta adresi olarak kalır.
-
-Giriş reddedilirse mesaj diğer biçimi önerir; tekrar denemeyi siz başlatırsınız.
+IMAP 993 üzerinden TLS, SMTP 587 üzerinden STARTTLS kullanılır. Gönderen adresi tam e-posta adresidir.
+Arayüzde girilen şifre yalnızca uygulama belleğinde tutulur. Bağlantı hatasında tekrar denemeyi siz başlatırsınız.
+**Canlı IMAP** gelen kutusu bağlantısını gösterir. Gönderme yetkisi ancak SMTP oturumu açıldığında doğrulanır.
+Ortam değişkenleriyle kurulum için `.env.example` dosyasına bakın.
 
 - Gelen kutusu salt okunur açılır, e-postalar okundu olarak işaretlenmez; bülten ve otomatik iletiler atlanır.
 - **Sıralama ve arama:** e-postalar "Kararınız gerekli", "Ders" ve "Diğer" olarak ayrılır, metin içinde aranır.

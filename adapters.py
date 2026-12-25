@@ -20,6 +20,8 @@ from email.message import EmailMessage
 from contextlib import contextmanager
 from email.utils import make_msgid, parseaddr, parsedate_to_datetime
 
+import truststore
+
 from ebay import (
     EbayClient, EbayError, EbayProcessor, fill_template, gather_evidence, placeholder_values, refresh_token_warning,
     refund_rule_checks, shop_stats,
@@ -43,6 +45,7 @@ from storage import DATA_DIR
 SYLLABUS_FILE = os.path.join(os.path.dirname(__file__), "syllabus.json")
 SYLLABUS_OVERRIDE = "syllabus.json"
 IMAP_HOSTS = ("mail.cankaya.edu.tr",)  # webmail.cankaya.edu.tr is only the Roundcube web page, no IMAP
+STUDENT_DOMAIN = "student.cankaya.edu.tr"
 IMAP_PORT = 993
 SMTP_PORT = 587
 NET_TIMEOUT = 10
@@ -997,6 +1000,8 @@ class Mailbox:
         self.host = None
 
     def _reason(self, error):
+        if isinstance(error, ssl.SSLCertVerificationError):
+            return "Posta sunucusunun TLS sertifikası doğrulanamadı. Sunucu adını ve sistem tarihini kontrol edin."
         if isinstance(error, imaplib.IMAP4.error):
             return "Sunucu girişi reddetti (e-posta veya şifre yanlış olabilir)" + self.login_hint
         return f"Sunucuya ulaşılamadı{self.network_hint} ({type(error).__name__})"
@@ -1006,7 +1011,7 @@ class Mailbox:
         for host in ([self.host] if self.host else self.hosts):
             try:
                 imap = (self.imap_class or imaplib.IMAP4_SSL)(
-                    host, IMAP_PORT, ssl_context=ssl.create_default_context(), timeout=NET_TIMEOUT)
+                    host, IMAP_PORT, ssl_context=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT), timeout=NET_TIMEOUT)
                 imap.login(self.login, self.password)
                 self.host = host
                 return imap
@@ -1024,8 +1029,12 @@ class Mailbox:
         """INBOX opened read-only; any IMAP or network failure becomes a ConnectionError with a readable reason."""
         imap = self._open()
         try:
-            imap.select("INBOX", readonly=True)
+            if imap.select("INBOX", readonly=True)[0] != "OK":
+                raise ConnectionError("Gelen kutusu salt okunur açılamadı.")
             yield imap
+        except ConnectionError:
+            self.host = None
+            raise
         except (imaplib.IMAP4.error, OSError) as e:
             self.host = None
             raise ConnectionError(self._reason(e)) from None
@@ -1059,7 +1068,9 @@ class Mailbox:
         """build(uid, msg, name, address) -> MessageContext or None; returns them by id."""
         with self._inbox() as imap:
             status, data = imap.uid("SEARCH", None, *self.search)
-            uids = data[0].split()[-self.last_uids:] if status == "OK" and data and data[0] else []
+            if status != "OK":
+                raise ConnectionError("Okunmamış e-postalar sorgulanamadı.")
+            uids = data[0].split()[-self.last_uids:] if data and data[0] else []
             messages = {}
             for uid in uids:
                 status, parts = imap.uid("FETCH", uid, "(BODY.PEEK[])")
@@ -1086,7 +1097,7 @@ class Mailbox:
         outgoing.set_content(text)
         host = self.smtp_host or self.host or self.hosts[0]
         with (self.smtp_class or smtplib.SMTP)(host, SMTP_PORT, timeout=NET_TIMEOUT) as smtp:
-            smtp.starttls(context=ssl.create_default_context())
+            smtp.starttls(context=truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT))
             smtp.login(self.login, self.password)
             smtp.send_message(outgoing)
         return outgoing
@@ -1138,13 +1149,24 @@ class CankayaWebmailAdapter(BaseChannelAdapter):
     def login_hint(login):
         """Shown with a refused login. Only one attempt is ever made (lockout), so the other form is suggested."""
         if "@" in login:
-            return ". Sunucu yalnızca kullanıcı adını bekliyorsa 'Kullanıcı adı' alanına @cankaya.edu.tr olmadan yazıp tekrar deneyin"
-        return ". Kullanıcı adıyla reddedildi: 'Kullanıcı adı' alanını boş bırakıp tam e-posta adresiyle deneyin"
+            return ". Kullanıcı adı alanına yalnızca @ işaretinden önceki kısmı yazın."
+        return ". Bilgilerinizi kontrol edin. Gerekirse Kullanıcı adı alanına tam e-posta adresinizi yazın."
 
-    def _mailbox(self, address, password, username=""):
-        custom = (self.settings.get("webmail_host") or "").strip()
-        login = (username or self.settings.get("webmail_username") or "").strip() or address
-        return Mailbox((custom,) if custom else IMAP_HOSTS, address, password, None, self.imap_class, self.smtp_class,
+    def _mailbox(self, address, password, username=None):
+        settings = self.settings
+        local, _, domain = address.rpartition("@")
+        domain = domain.lower()
+        host = (settings.get("webmail_host") or "").strip()
+        official = domain in ("cankaya.edu.tr", STUDENT_DOMAIN)
+        if not re.fullmatch(r"[^@\s]+@[^@\s]+", address) or (not host and not official):
+            self.error = "Adres uzantısını kontrol edin. Öğrenci için @student.cankaya.edu.tr, personel için @cankaya.edu.tr kullanın."
+            return None
+        if not host:
+            host = STUDENT_DOMAIN if domain == STUDENT_DOMAIN else IMAP_HOSTS[0]
+        if username is None:
+            username = settings.get("webmail_username")
+        login = (username or "").strip() or (local if official else address)
+        return Mailbox((host,), address, password, None, self.imap_class, self.smtp_class,
                        "; ağınız 993 portunu engelliyor olabilir", login=login, login_hint=self.login_hint(login))
 
     def connect(self, email_address, password, username=None):
@@ -1153,11 +1175,13 @@ class CankayaWebmailAdapter(BaseChannelAdapter):
         if not self.email or not password:
             self.error = "E-posta ve şifre girilmedi"
             return self.status()
+        self.box = self._mailbox(self.email, password, username)
+        if not self.box:
+            return self.status()
         patch = {"webmail_email": self.email}
-        if username is not None:  # the form always sends it; an empty one means "log in with the e-mail address"
+        if username is not None:
             patch["webmail_username"] = username.strip()
         self.storage.update_settings(patch)
-        self.box = self._mailbox(self.email, password, username or "")
         self._refresh()
         return self.status()
 
@@ -1187,12 +1211,16 @@ class CankayaWebmailAdapter(BaseChannelAdapter):
             meta={"message_id": msg.get("Message-ID", ""), "references": msg.get("References", "")})
 
     def _refresh(self):
+        box = self.box
         try:
-            self._live = self.box.read_unseen(self._message)
-            self.error = ""
+            messages = box.read_unseen(self._message)
         except ConnectionError as e:
-            self.box.host = None
-            self.error = str(e)
+            # A dashboard refresh must never resubmit a rejected password.
+            if self.box is box:
+                self.box, self._live, self._stats, self.error = None, {}, {}, str(e)
+        else:
+            if self.box is box:
+                self._live, self.error = messages, ""
 
     def test_connection(self):
         if not self.box:
