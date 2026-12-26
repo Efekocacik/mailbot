@@ -61,6 +61,7 @@ gelen istek (DNS rebinding) HTTP 400 alır. Başka bir ad gerekiyorsa (ör. eBay
 - `marketplaces.py`: Trendyol, Hepsiburada ve Amazon API istemcileri.
 - `ebay.py`: eBay API'leri, iade kuralları, kanıt kontrolü, iade ve bildirim imzaları, otomatik bot akışı.
 - `ebay_setup.py`: eBay Refresh Token'ını ve (İngiltere/AB satıcıları için) iade imza anahtarını bir kez alan terminal aracı.
+- `tests/ebay_buyer.py`: yalnız eBay Sandbox için; ikinci test kullanıcısıyla satıcıya mesaj yazıp cevabı gösteren deneme aracı.
 - `proof.py`: kanalların sahte sunucuya karşı örnek akışı.
 - `rules.py`: prompt injection filtresi ve `AcademicRuleEngine`; hepsi deterministik regex.
 - `llm.py`: sağlayıcılar ve yerel taslak zinciri (`qwen3.5:4b` → `llama3.2:3b` → etiketli hazır yedek metin).

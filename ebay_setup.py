@@ -5,6 +5,7 @@ eBay sends the browser back to, and saves the result to data/settings.json. Noth
 
 Run, after saving Client ID and Client Secret in Ayarlar:  .venv/bin/python3 ebay_setup.py
 """
+import sys
 import urllib.parse
 
 from ebay import SCOPES, EbayClient, EbayError
@@ -18,6 +19,11 @@ def consent_url(settings, runame):
     return CONSENT[env] + "?" + urllib.parse.urlencode({
         "client_id": settings["ebay_client_id"].strip(), "redirect_uri": runame, "response_type": "code",
         "scope": " ".join(SCOPES)})
+
+
+def has_code(answer):
+    """False for a page address without eBay's code, such as the sign-in page's own."""
+    return bool(answer) and ("code=" in answer or not answer.lower().startswith("http"))
 
 
 def refresh_token(client, runame, answer):
@@ -44,9 +50,12 @@ def main():
         raise SystemExit("Önce arayüzde Ayarlar → eBay bölümüne Client ID ve Client Secret girip kaydedin.")
     client = EbayClient(settings)
     try:
-        runame = input("RuName (developer.ebay.com → User Tokens): ").strip()
+        runame = (sys.argv[1] if len(sys.argv) > 1 else input("RuName (developer.ebay.com → User Tokens): ")).strip()
         print("\nBu adresi tarayıcıda açın, satıcı hesabınızla giriş yapıp izin verin:\n\n" + consent_url(settings, runame))
         answer = input("\nİzinden sonra açılan sayfanın adresini 5 dakika içinde buraya yapıştırın:\n").strip()
+        while not has_code(answer):
+            answer = input("\nBu adreste izin kodu yok (giriş sayfası olabilir). Giriş yapıp izin verin, sonra açılan "
+                           "ve içinde 'code=' geçen adresi yapıştırın:\n").strip()
         storage.update_settings({"ebay_refresh_token": refresh_token(client, runame, answer)})
         print("Refresh Token kaydedildi (yaklaşık 18 ay geçerli).")
         if input("Satıcı hesabı Birleşik Krallık veya AB'de mi kayıtlı? (e/h): ").strip().lower().startswith("e"):

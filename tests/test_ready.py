@@ -216,6 +216,28 @@ def ebay_checks():
     assert not sent and "Satıcı onayı" in log["reason"], log
     run("Is it blue?", "Hi, I'll check and reply very shortly.")
     assert len(sent) == 1
+
+    class NoSales(Client):  # an account that never sold anything can be refused its orders
+        def recent_orders(self):
+            raise ebay.EbayError("eBay API hatası (HTTP 403)")
+    keys = {"ebay_client_id": "a", "ebay_client_secret": "b", "ebay_refresh_token": "c"}
+    store.update_settings(keys)
+    try:
+        adapter = adapters_mod.EbayAdapter(store, client_factory=lambda settings: NoSales("Is it blue?"))
+        message = adapter.fetch_unread_messages()[0]
+        context = adapter.fetch_context(message.id)
+        assert context.data["order"] is None and "403" in context.data["error"] and len(context.data["history"]) == 1
+        assert adapter.send_reply(message.id, "Hi, yes.", dry_run=False).status == "sent" and sent[-1] == "Hi, yes."
+        for text, reason in (("Can I get a refund?", "OTHER_ADJUSTMENT"), ("iade istiyorum", "OTHER_ADJUSTMENT"),
+                             ("It hasn’t arrived", "ITEM_NOT_RECEIVED"), ("It never arrived", "ITEM_NOT_RECEIVED"),
+                             ("What is your refund policy?", None), ("İade süresi kaç gün?", None), ("Is it blue?", None)):
+            assert adapters_mod.refund_intent(text) == reason, text
+        message.body = "My battery never arrived, I want a refund."  # a refund request, but no order to check
+        verdict = adapter.evaluate_rules(message, context)
+        assert verdict.requires_approval and all("Sipariş bulunamadı" in c["detail"] and c["status"] != "pass"
+                                                 for c in verdict.checks if c["key"] != "injection"), verdict.checks
+    finally:
+        store.update_settings({key: "" for key in keys})
     print("OK  eBay bot: manipulation never reaches the model; a reply that decides a refund waits for the seller")
 
 
@@ -309,6 +331,8 @@ def signature_checks():
 
 
 def setup_checks():
+    assert not ebay_setup.has_code("https://signin.sandbox.ebay.com/signin/s") and not ebay_setup.has_code("")
+    assert ebay_setup.has_code("https://x.ebay.com/ok?code=v%5E1.1&expires_in=299") and ebay_setup.has_code("v^1.1#i")
     url = ebay_setup.consent_url({"ebay_client_id": "app", "ebay_env": "sandbox"}, "Ru-Name")
     assert url.startswith("https://auth.sandbox.ebay.com/oauth2/authorize?client_id=app&redirect_uri=Ru-Name&response_type=code")
     calls = []

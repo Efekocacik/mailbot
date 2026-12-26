@@ -52,7 +52,9 @@ TEMPLATE_HINTS = (
 REFUND_INTENTS = (
     ("BUYER_CANCEL", r"\bcancel|iptal"),
     ("ITEM_NOT_AS_DESCRIBED", r"crack|broken|damaged|wrong\s+item|not\s+as\s+described|kirik|hasarli|yanlis\s+urun|bozuk|catlak"),
-    ("ITEM_NOT_RECEIVED", r"not\s+received|never\s+came|hasn'?t\s+arrived|still\s+not|ulasmadi|gelmedi|teslim\s+almadim"),
+    ("ITEM_NOT_RECEIVED", r"not\s+(received|arrived)|never\s+(came|arrived|received)|(hasn|didn|haven).?t\s+(arrive|receive|come)"
+                          r"|still\s+not|ulasmadi|gelmedi|teslim\s+almadim|teslim\s+alamadim"),
+    ("OTHER_ADJUSTMENT", r"\brefund(?!\s+polic)|money\s+back|\biade\s+(et|ist|talep)|\bparam\w*\s+(geri|iade)"),
 )
 
 # A model-written reply must never state the instructor's decision (granted or refused) on a grade, a deadline or

@@ -399,7 +399,8 @@ class CommerceAdapter(BaseChannelAdapter):
             context.data["evidence"] = evidence
             context.data["refund_reason"] = reason
             violations = [problem for problems in groups.values() for problem in problems]
-        checks = [check(key, label, groups.get(key, ()), "İade talebi yok" if not reason else "Geçti", skipped=not reason)
+        unchecked = "İade talebi yok" if not reason else "" if order else "Sipariş bulunamadı, kontrol edilemedi"
+        checks = [check(key, label, groups.get(key, ()), unchecked or "Geçti", skipped=bool(unchecked))
                   for key, label in names]
         checks.append(injection_check(injection))
         if injection:
@@ -607,11 +608,17 @@ class EbayAdapter(CommerceAdapter):
         conv, latest = self._conversations[message_id]
         client = self.client_factory(self.settings)
         processor = EbayProcessor(self.storage, self.settings, client)
-        history = client.conversation_messages(message_id)
-        if not any(m.get("messageId") == latest.get("messageId") for m in history):
-            history.append(latest)
-        order = processor._find_order(latest.get("senderUsername") or "", conv.get("referenceId"))
-        return ContextData({"order": order, "shop": shop_stats(processor._orders), "history": history}, "ebay")
+        data = {"order": None, "shop": None, "history": []}
+        try:
+            data["history"] = client.conversation_messages(message_id)
+            # An account without sales may be refused its orders; the message must still open and get a reply.
+            data["order"] = processor._find_order(latest.get("senderUsername") or "", conv.get("referenceId"))
+        except EbayError as e:
+            data["error"] = str(e)
+        if not any(m.get("messageId") == latest.get("messageId") for m in data["history"]):
+            data["history"].append(latest)
+        data["shop"] = shop_stats(processor._orders)
+        return ContextData(data, "ebay")
 
     def order_template(self, message, order):
         if not order or not WHERE_IS_ORDER.search(normalise(message.body)):
