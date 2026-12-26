@@ -865,7 +865,7 @@
         <div class="row mt-3">
           <label>E-posta <input type="email" id="ck_email" placeholder="ad.soyad@cankaya.edu.tr" autocomplete="off"></label>
           <label>Şifre (yalnızca bu oturumda bellekte tutulur) <input type="password" id="ck_password" autocomplete="off"></label>
-          <label>Kullanıcı adı (isteğe bağlı; boşsa e-posta adresiyle giriş yapılır)
+          <label>Kullanıcı adı (boşsa @ öncesi kullanılır)
             <input type="text" id="webmail_username" data-s placeholder="ad.soyad" autocomplete="off"></label>
         </div>
         <div class="actions tight">
@@ -874,11 +874,11 @@
           <span class="msg" id="ckMsg" role="status" aria-live="polite"></span>
         </div>
         <div class="row mt-3">
-          <label class="full">Sunucu (boşsa mail.cankaya.edu.tr)
-            <input type="text" id="webmail_host" data-s placeholder="mail.cankaya.edu.tr">
+          <label class="full">Sunucu (isteğe bağlı)
+            <input type="text" id="webmail_host" data-s placeholder="E-posta adresine göre otomatik seçilir">
           </label>
         </div>
-        <p class="hint">Kampüs dışındaysanız sunucuya ulaşmak için üniversitenin VPN bağlantısı gerekebilir.</p>
+        <p class="hint">Personel için @cankaya.edu.tr, öğrenciler için @student.cankaya.edu.tr uzantılı tam adresinizi girin. Kullanıcı adı ve sunucu alanlarını boş bırakabilirsiniz.</p>
       </div>
 
       <div class="card" data-channel="cankaya">
@@ -1889,6 +1889,13 @@ async function loadInbox() {
   if (channel !== currentChannel) return;
   showNotice(data.status);
   inboxMessages = data.messages;
+  if (channel === "cankaya") {
+    // IMAP returns older messages first. Compare instants across sender time zones.
+    const timestamp = m => Date.parse(m.received_at) || 0;
+    inboxMessages.sort((a, b) => timestamp(b) - timestamp(a));
+    list.scrollTop = 0;
+    cursorIndex = -1;
+  }
   channelCounts[channel] = unanswered(inboxMessages);
   renderChannelNav();
   if (channel === "cankaya") loadStudentIndex();
@@ -1952,7 +1959,7 @@ function renderInbox() {
       ${unread ? '<span class="unread-dot" aria-hidden="true"></span><span class="sr-only">Okunmadı. </span>' : ""}
       ${avatarHtml(m.sender_name, m.sender)}
       <span class="min-w-0">
-        <span class="it-top"><span class="it-from">${escapeHtml(m.sender_name)}</span><span class="it-date">${escapeHtml(shortDate(m.received_at))}</span></span>
+        <span class="it-top"><span class="it-from">${escapeHtml(m.sender_name)}</span><span class="it-date" title="${escapeHtml(longDate(m.received_at))}">${escapeHtml(shortDate(m.received_at))}</span></span>
         <span class="it-subject block">${escapeHtml(m.subject)}</span>
         <span class="it-snippet">${escapeHtml(String(m.body || "").slice(0, 180))}</span>
         <span class="it-tags">${messageTags(m, false)}</span>
@@ -2453,16 +2460,31 @@ $("composeSend").addEventListener("click", async () => {
 });
 
 $("ckConnect").addEventListener("click", async () => {
-  $("ckMsg").textContent = "Bağlanılıyor…";
-  if (!isDemo) await saveSettings();
-  const data = await postJson("/api/cankaya/connect", {
-    email: $("ck_email").value, password: $("ck_password").value, username: $("webmail_username").value.trim(),
-  });
+  const email = $("ck_email").value.trim();
+  const password = $("ck_password").value;
+  const username = $("webmail_username").value.trim();
+  if (!email || !$("ck_email").checkValidity() || !password)
+    return flash($("ckMsg"), "Tam e-posta adresinizi ve şifrenizi girin.", false, 0);
+  if (!$("webmail_host").value.trim() && !/^[^@\s]+@(?:student\.)?cankaya\.edu\.tr$/i.test(email)) {
+    $("ck_email").focus();
+    return flash($("ckMsg"), "Adres uzantısını kontrol edin. Öğrenci için @student.cankaya.edu.tr, personel için @cankaya.edu.tr kullanın.", false, 0);
+  }
   $("ck_password").value = "";
-  if (!data.ok) return flash($("ckMsg"), data.message, false, 0);
-  closeMessage();
-  await loadChannels();
-  await loadInbox();
+  $("ckConnect").disabled = true;
+  try {
+    if (!isDemo) await saveSettings();
+    $("ck_email").value = email;
+    $("ckMsg").textContent = "Bağlanılıyor…";
+    const data = await postJson("/api/cankaya/connect", {email, password, username});
+    if (!data.ok) return flash($("ckMsg"), data.message, false, 0);
+    closeMessage();
+    await loadInbox();
+    await loadChannels();
+  } catch {
+    flash($("ckMsg"), "Bağlantı tamamlanamadı. Yerel uygulamanın çalıştığını kontrol edin.", false, 0);
+  } finally {
+    $("ckConnect").disabled = isDemo;
+  }
 });
 
 $("ckDisconnect").addEventListener("click", async () => {
@@ -3002,7 +3024,10 @@ async function init() {
   await loadTemplates();
   await refreshStatus();
   await loadRefunds();
-  if (!channelPicked) await selectChannel("ebay");
+  if (!channelPicked && location.hash === "#cankaya") {
+    await selectChannel("cankaya");
+    if (!channels.some(c => c.key === "cankaya" && c.mode === "live")) showView("settings");
+  } else if (!channelPicked) await selectChannel("ebay");
   loadAllCounts(true);
   setInterval(refreshStatus, 5000);
   setInterval(() => {
